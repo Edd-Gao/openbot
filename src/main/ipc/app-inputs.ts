@@ -36,7 +36,7 @@ import type {
   MemoryReviewPreference,
   NotificationPreference,
   PublishHostedSiteInput,
-  RemoteNetworkRoutePreference,
+  RemoteNetworkRouteChange,
   RemoteSessionReusePreference,
   RendererTimingReport,
   ReplaceHostedSiteInput,
@@ -58,6 +58,7 @@ import type {
 } from "@openbot/contracts/ipc";
 import {
   decodeExternalLinkTarget,
+  decodePreferredLanAddresses,
   GITHUB_SKILL_ID_MAX_LENGTH,
   IDLE_RESTART_TARGETS,
   isAgentDefaults,
@@ -193,9 +194,24 @@ export function parseRemoteSessionReusePreference(input: unknown): RemoteSession
   return { keepBetweenRuns: input.keepBetweenRuns };
 }
 
-export function parseRemoteNetworkRoutePreference(input: unknown): RemoteNetworkRoutePreference {
-  if (!isDynamicRecord(input) || !isRemoteNetworkRoute(input.route)) throw new Error("The network route is required.");
-  return { route: input.route };
+export function parseRemoteNetworkRoutePreference(input: unknown): RemoteNetworkRouteChange {
+  if (!isDynamicRecord(input)) throw new Error("The network route is required.");
+  const { route, preferredLanAddresses, preferredLanOnly } = input;
+  if (route !== undefined && !isRemoteNetworkRoute(route)) throw new Error("The network route is required.");
+  if (preferredLanOnly !== undefined && !isBoolean(preferredLanOnly)) {
+    throw new Error("The preferred LAN mode is invalid.");
+  }
+  if (route === undefined && preferredLanAddresses === undefined && preferredLanOnly === undefined) {
+    throw new Error("The network route is required.");
+  }
+  const addresses =
+    preferredLanAddresses === undefined ? undefined : decodePreferredLanAddresses(preferredLanAddresses);
+  if (addresses === null) throw new Error("The preferred LAN addresses are invalid.");
+  return {
+    ...(route === undefined ? {} : { route }),
+    ...(preferredLanOnly === undefined ? {} : { preferredLanOnly }),
+    ...(addresses === undefined ? {} : { preferredLanAddresses: addresses }),
+  };
 }
 
 export function parseAppLanguagePreference(input: unknown): SetAppLanguagePreferenceInput {

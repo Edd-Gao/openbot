@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { Effect } from "effect";
 import { desktopCall } from "./remote-desktop-effects";
 
@@ -7,6 +9,7 @@ export interface RemoteDesktopRuntimePaths {
   sunshine: string;
   moonlightWebServer: string;
   moonlightStreamer: string;
+  lanPolicySupported?: boolean;
 }
 
 interface ResolveRuntimeInput {
@@ -41,7 +44,17 @@ export const resolveRemoteDesktopRuntime = Effect.fn("RemoteDesktop.resolveRunti
   return yield* Effect.forEach(Object.values(paths), (path) => desktopCall(() => access(path)), {
     concurrency: "unbounded",
   }).pipe(
-    Effect.map(() => paths),
+    Effect.flatMap(() =>
+      desktopCall(() =>
+        promisify(execFile)(paths.moonlightStreamer, ["--openbot-lan-policy-version"], {
+          timeout: 1_500,
+          windowsHide: true,
+        }),
+      ).pipe(
+        Effect.map(({ stdout }) => ({ ...paths, lanPolicySupported: stdout.trim() === "1" })),
+        Effect.catch(() => Effect.succeed({ ...paths, lanPolicySupported: false })),
+      ),
+    ),
     Effect.catch(() => Effect.succeed(null)),
   );
 });
