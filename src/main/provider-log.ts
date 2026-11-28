@@ -40,6 +40,7 @@ const MAIN_LOG_PREFIXES = [
   "channel-routing",
   "drain-scheduler",
   "linux-gpu",
+  "team-webrtc-host",
 ] as const;
 
 export function startMainLog(logsDirectory: string): void {

@@ -12,6 +12,7 @@ import { TEAM_PROTOCOL_V2_CHANNELS } from "@openbot/contracts/team-protocol/v2";
 import { sourceText } from "@openbot/i18n/source";
 import { iceCandidateRoute } from "@openbot/team-client/ice-diagnostics";
 import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "./team-webrtc-framing";
+import { isPreferredLanCandidate, isStrictLanPairAllowed, splitLanCandidates } from "./team-webrtc-preferred-lan";
 import { isPrivateNetworkCandidate, privateNetworkSdp } from "./team-webrtc-private-network";
 
 export interface BridgeCommand {
@@ -36,6 +37,8 @@ export interface BridgeCommand {
   peer?: "host" | "client";
   iceTransportPolicy?: "all" | "relay";
   privateNetwork?: boolean;
+  preferredLanAddresses?: string[];
+  preferredLanOnly?: boolean;
   waitForHost?: boolean;
   channel?: "rpc" | "events" | "files" | "desktop";
   data?: string | ArrayBuffer;
@@ -67,6 +70,11 @@ interface MainBridgeMessage {
   remoteFingerprint?: string;
   iceServers?: RTCIceServer[];
   retryInMs?: number;
+  routePolicy?: "openbot" | "private" | "preferred-only";
+  routeStatus?: "selected" | "blocked" | "no-configured-candidate";
+  hostAddress?: string;
+  deviceAddress?: string;
+  preferred?: boolean;
 }
 
 interface PeerState {
@@ -83,6 +91,11 @@ interface PeerState {
   iceServers: RTCIceServer[];
   iceTransportPolicy: "all" | "relay";
   privateNetwork: boolean;
+  preferredLanAddresses: readonly string[];
+  preferredLan: PreferredLanAttempt | null;
+  preferredLanOnly: boolean;
+  strictLanCandidateSent: boolean;
+  lastIncomingRoute: string | null;
   waitForHost: boolean;
   channels: Partial<Record<"rpc" | "events" | "files" | "desktop", RTCDataChannel>>;
   payloadDecoders: Partial<Record<"rpc" | "events" | "files" | "desktop", TeamWebRtcPayloadDecoder>>;
@@ -105,6 +118,17 @@ interface PeerState {
   closed: boolean;
 }
 
+interface PreferredLanAttempt {
+  addresses: readonly string[];
+  local: RTCIceCandidateInit[];
+  remote: RTCIceCandidateInit[];
+  timer: number | null;
+  sentPreferred: boolean;
+  connected: boolean;
+}
+
+const PREFERRED_LAN_WINDOW_MS = 2_000;
+const MAX_DEFERRED_LAN_CANDIDATES = 128;
 const SIGNAL_RENEW_DELAY_MS = 8_000;
 const DISCONNECT_GRACE_MS = 15_000;
 const SIGNAL_READY_DEADLINE_MS = 30_000;
@@ -173,6 +197,11 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         iceServers: [],
         iceTransportPolicy: command.iceTransportPolicy,
         privateNetwork: command.peer === "host" && command.privateNetwork === true,
+        preferredLanAddresses: command.preferredLanAddresses ?? [],
+        preferredLan: null,
+        preferredLanOnly: command.peer === "host" && command.preferredLanOnly === true,
+        strictLanCandidateSent: false,
+        lastIncomingRoute: null,
         waitForHost: command.peer === "client" && command.waitForHost === true,
         channels: {},
         payloadDecoders: {},
@@ -228,7 +257,8 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         throw new Error(sourceText("error.remote.channelNotOpen"));
       const sent = state.egressChain.then(async () => {
         await waitForWritableChannel(channel, EGRESS_QUEUE_BYTES);
-        if (channel.readyState !== "open") throw new Error(sourceText("error.remote.channelNotOpen"));
+        if (channel.readyState !== "open" || !strictLanDataAllowed(state))
+          throw new Error(sourceText("error.remote.channelNotOpen"));
         if (isString(data)) channel.send(data);
         else channel.send(data);
       });
@@ -240,7 +270,13 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
       for (const state of peers.values()) if (state.role === "host" && !state.signalHost) replaceSignal(state);
     } else if (command.type === "set-private-network") {
       const host = peers.get(command.peerId);
-      if (host) setPrivateNetwork(host, command.privateNetwork === true);
+      if (host)
+        setNetworkRoute(
+          host,
+          command.privateNetwork === true,
+          command.preferredLanAddresses ?? [],
+          command.preferredLanOnly === true,
+        );
     } else if (command.type === "close") {
       for (const peerId of [...preparedSignals.keys()]) dropPreparedSignal(peerId);
       for (const peerId of [...peers.keys()]) disconnect(peerId);
@@ -463,7 +499,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       client.peerConnection?.setConfiguration({
         iceServers: usableIceServers(client),
         bundlePolicy: "max-bundle",
-        iceTransportPolicy: client.iceTransportPolicy,
+        iceTransportPolicy: client.preferredLanOnly ? "all" : client.iceTransportPolicy,
       });
       post({ type: "ice-servers", peerId: client.id, iceServers: usableIceServers(client) });
     }
@@ -471,7 +507,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       state.peerConnection.setConfiguration({
         iceServers: usableIceServers(state),
         bundlePolicy: "max-bundle",
-        iceTransportPolicy: state.iceTransportPolicy,
+        iceTransportPolicy: state.preferredLanOnly ? "all" : state.iceTransportPolicy,
       });
     if (state.role === "client" && state.peerConnection && !shouldRestartIce && !turnRefresh)
       scheduleTurnRefresh(state, Math.max(0, state.turnRefreshDueAt - Date.now()));
@@ -523,6 +559,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         signalProbeTimer: null,
         disconnectedTimer: null,
         pathLost: false,
+        lastIncomingRoute: null,
         signalChain: Promise.resolve(),
       };
       state.clients.set(message.sessionId, client);
@@ -570,6 +607,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       return;
     }
     clearPathRecovery(state);
+    clearLanAttempt(state);
     state.peerConnection?.close();
     state.peerConnection = null;
     state.connectionId = null;
@@ -590,24 +628,70 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
   if (message.channel !== "team" || message.connectionId !== state.connectionId) return;
   if (message.type === "offer") {
     const connection = state.peerConnection ?? createPeerConnection(state, state.iceServers);
-    if (restartsIce(connection, message.sdp) && ++state.iceRestarts > maximumIceRestarts) {
-      dropConnection(state);
-      return;
+    if (restartsIce(connection, message.sdp)) {
+      if (++state.iceRestarts > maximumIceRestarts) {
+        dropConnection(state);
+        return;
+      }
+      state.strictLanCandidateSent = false;
     }
-    await connection.setRemoteDescription({
-      type: "offer",
-      sdp: state.privateNetwork ? privateNetworkSdp(message.sdp) : message.sdp,
-    });
+    const firstOffer = !connection.remoteDescription;
+    if (!firstOffer) await releaseLanCandidates(state, connection);
+    const addresses = state.signalHost?.preferredLanAddresses ?? [];
+    const offerSdp = state.preferredLanOnly
+      ? splitLanCandidates(message.sdp).sdp
+      : state.privateNetwork
+        ? privateNetworkSdp(message.sdp)
+        : message.sdp;
+    const remote =
+      firstOffer && !state.preferredLanOnly && addresses.length > 0 && state.iceTransportPolicy === "all"
+        ? splitLanCandidates(offerSdp)
+        : null;
+    if (remote) {
+      state.preferredLan = {
+        addresses,
+        local: [],
+        remote: remote.candidates,
+        timer: null,
+        sentPreferred: false,
+        connected: false,
+      };
+    }
+    await connection.setRemoteDescription({ type: "offer", sdp: remote?.sdp ?? offerSdp });
     const answer = await connection.createAnswer();
     await connection.setLocalDescription(answer);
     if (state.closed) return;
+    if (state.signalHost) {
+      const iceTransport = connection.sctp?.transport.iceTransport;
+      if (iceTransport) {
+        iceTransport.onselectedcandidatepairchange = () => {
+          if (state.closed || state.peerConnection !== connection || !iceTransport.getSelectedCandidatePair()) return;
+          checkIncomingRoute(state, connection);
+        };
+      }
+    }
+    const answerSdp =
+      state.privateNetwork || state.preferredLanOnly
+        ? privateNetworkSdp(requiredDescriptionSdp(answer))
+        : requiredDescriptionSdp(answer);
+    const local = state.preferredLan || state.preferredLanOnly ? splitLanCandidates(answerSdp) : null;
     sendSignal(state, {
       type: "answer",
       version: SIGNAL_PROTOCOL_VERSION,
       connectionId: message.connectionId,
       channel: "team",
-      sdp: state.privateNetwork ? privateNetworkSdp(requiredDescriptionSdp(answer)) : requiredDescriptionSdp(answer),
+      sdp: local?.sdp ?? answerSdp,
     });
+    if (state.preferredLanOnly && local) {
+      for (const candidate of local.candidates) relayLocalCandidate(state, connection, candidate);
+    } else if (local && state.preferredLan) {
+      const attempt = state.preferredLan;
+      const earlyCandidates = attempt.local.splice(0);
+      attempt.timer = window.setTimeout(() => scheduleLanFallback(state, connection), PREFERRED_LAN_WINDOW_MS);
+      for (const candidate of [...local.candidates, ...earlyCandidates])
+        relayLocalCandidate(state, connection, candidate);
+      if (attempt.remote.length >= MAX_DEFERRED_LAN_CANDIDATES) await releaseLanCandidates(state, connection);
+    }
   } else if (message.type === "answer") {
     const previousFingerprint = sdpFingerprint(state.peerConnection?.remoteDescription?.sdp);
     if (previousFingerprint && sdpFingerprint(message.sdp) !== previousFingerprint) {
@@ -616,12 +700,18 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
     }
     await state.peerConnection?.setRemoteDescription({ type: "answer", sdp: message.sdp });
   } else if (message.type === "ice-candidate") {
-    if (state.privateNetwork && !isPrivateNetworkCandidate(message.candidate)) return;
-    await state.peerConnection?.addIceCandidate({
-      candidate: message.candidate,
-      sdpMid: message.sdpMid,
-      sdpMLineIndex: message.sdpMLineIndex,
-    });
+    // In strict mode the device initiates checks against the candidates the host announced.
+    if (state.preferredLanOnly || (state.privateNetwork && !isPrivateNetworkCandidate(message.candidate))) return;
+    const connection = state.peerConnection;
+    if (!connection) return;
+    const candidate = { candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex };
+    const attempt = state.preferredLan;
+    if (!attempt) {
+      await connection.addIceCandidate(candidate);
+    } else if (!attempt.connected) {
+      attempt.remote.push(candidate);
+      if (attempt.remote.length >= MAX_DEFERRED_LAN_CANDIDATES) await releaseLanCandidates(state, connection);
+    }
   } else {
     await restartIce(state);
   }
@@ -629,24 +719,27 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
 
 function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTCPeerConnection {
   const connection = new RTCPeerConnection({
-    iceServers: state.privateNetwork ? [] : iceServers,
+    iceServers: state.privateNetwork || state.preferredLanOnly ? [] : iceServers,
     bundlePolicy: "max-bundle",
-    iceTransportPolicy: state.iceTransportPolicy,
+    iceTransportPolicy: state.preferredLanOnly ? "all" : state.iceTransportPolicy,
   });
   state.peerConnection = connection;
   state.iceRestarts = 0;
   connection.onicecandidate = (event) => {
-    if (!event.candidate?.candidate || !state.connectionId) return;
-    if (state.privateNetwork && !isPrivateNetworkCandidate(event.candidate.candidate)) return;
-    sendSignal(state, {
-      type: "ice-candidate",
-      version: SIGNAL_PROTOCOL_VERSION,
-      connectionId: state.connectionId,
-      channel: "team",
-      candidate: event.candidate.candidate,
-      sdpMid: event.candidate.sdpMid,
-      sdpMLineIndex: event.candidate.sdpMLineIndex,
-    });
+    if (state.peerConnection !== connection) return;
+    if (!event.candidate) {
+      const attempt = state.preferredLan;
+      if (state.preferredLanOnly && !state.strictLanCandidateSent && connection.connectionState !== "connected") {
+        reportIncomingRoute(state, "no-configured-candidate");
+      }
+      if (attempt?.timer != null && !attempt.sentPreferred) scheduleLanFallback(state, connection);
+      return;
+    }
+    try {
+      relayLocalCandidate(state, connection, event.candidate);
+    } catch {
+      failPeer(state);
+    }
   };
   const candidateErrors = new Set<string>();
   connection.onicecandidateerror = (event) => {
@@ -674,6 +767,15 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
   connection.onconnectionstatechange = () => {
     if (state.peerConnection !== connection) return;
     if (connection.connectionState === "connected") {
+      if (!checkIncomingRoute(state, connection)) return;
+      const attempt = state.preferredLan;
+      if (attempt) {
+        if (attempt.timer !== null) clearTimeout(attempt.timer);
+        attempt.timer = null;
+        attempt.connected = true;
+        attempt.remote.length = 0;
+        attempt.local.length = 0;
+      }
       clearPathRecovery(state);
       void reportSelectedPath(state, connection).catch(() => undefined);
       if (state.signalHost && state.pathLost) {
@@ -688,12 +790,83 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
       void retryPendingIceRestart(state);
       if (state.signalHost && !state.pathLost) {
         state.pathLost = true;
+        state.lastIncomingRoute = null;
         post({ type: "peer-path-lost", peerId: state.id });
       }
     }
     if (connection.connectionState === "closed") post({ type: "peer-disconnected", peerId: state.id });
   };
   return connection;
+}
+
+function relayLocalCandidate(state: PeerState, connection: RTCPeerConnection, candidate: RTCIceCandidateInit): void {
+  const line = candidate.candidate;
+  if (!line || !state.connectionId || (state.privateNetwork && !isPrivateNetworkCandidate(line))) return;
+  if (state.preferredLanOnly) {
+    if (!isPreferredLanCandidate(line, state.preferredLanAddresses)) return;
+    state.strictLanCandidateSent = true;
+  }
+  const attempt = state.preferredLan;
+  if (attempt && !attempt.connected) {
+    if (attempt.timer === null || !isPreferredLanCandidate(line, attempt.addresses)) {
+      if (attempt.local.length < MAX_DEFERRED_LAN_CANDIDATES) attempt.local.push(candidate);
+      if (attempt.local.length === MAX_DEFERRED_LAN_CANDIDATES && attempt.timer !== null)
+        scheduleLanFallback(state, connection);
+      return;
+    }
+    attempt.sentPreferred = true;
+  } else if (attempt && !isPreferredLanCandidate(line, attempt.addresses)) {
+    return;
+  }
+  sendSignal(state, {
+    type: "ice-candidate",
+    version: SIGNAL_PROTOCOL_VERSION,
+    connectionId: state.connectionId,
+    channel: "team",
+    candidate: line,
+    sdpMid: candidate.sdpMid ?? null,
+    sdpMLineIndex: candidate.sdpMLineIndex ?? null,
+  });
+}
+
+function clearLanAttempt(state: PeerState): PreferredLanAttempt | null {
+  const attempt = state.preferredLan;
+  state.preferredLan = null;
+  if (attempt?.timer != null) clearTimeout(attempt.timer);
+  return attempt;
+}
+
+async function releaseLanCandidates(state: PeerState, connection: RTCPeerConnection): Promise<void> {
+  const attempt = clearLanAttempt(state);
+  if (!attempt || attempt.connected) return;
+  for (const candidate of attempt.local) relayLocalCandidate(state, connection, candidate);
+  for (const candidate of attempt.remote) {
+    if (state.peerConnection !== connection) return;
+    await connection.addIceCandidate(candidate);
+  }
+}
+
+function scheduleLanFallback(state: PeerState, connection: RTCPeerConnection): void {
+  const host = state.signalHost;
+  if (!host) return;
+  const attempt = state.preferredLan;
+  // Serialize release with the same Signal frames that provide trickle candidates and ICE restarts.
+  host.signalChain = host.signalChain.then(async () => {
+    if (
+      state.closed ||
+      state.peerConnection !== connection ||
+      !attempt ||
+      attempt.connected ||
+      state.preferredLan !== attempt
+    )
+      return;
+    try {
+      await releaseLanCandidates(state, connection);
+    } catch {
+      failPeer(state);
+      disconnect(state.id);
+    }
+  });
 }
 
 function createDataChannel(
@@ -718,6 +891,7 @@ function bindDataChannel(
   state.payloadDecoders[kind] = decoder;
   channel.onopen = () => {
     if (dataChannelNames.every((name) => state.channels[name]?.readyState === "open")) {
+      if (!strictLanDataAllowed(state)) return;
       try {
         post({
           type: "peer-connected",
@@ -732,7 +906,7 @@ function bindDataChannel(
     }
   };
   channel.onmessage = (event) => {
-    if (state.channels[kind] !== channel) return;
+    if (state.channels[kind] !== channel || !strictLanDataAllowed(state)) return;
     try {
       const data = decoder.push(event.data);
       if (data !== undefined) post({ type: "data", peerId: state.id, channel: kind, data });
@@ -763,7 +937,7 @@ function bindEgressChannel(state: PeerState, channel: RTCDataChannel): void {
   previous?.close();
   channel.binaryType = "arraybuffer";
   channel.bufferedAmountLowThreshold = 1024 * 1024;
-  const current = () => !state.closed && state.egress === channel;
+  const current = () => !state.closed && state.egress === channel && strictLanDataAllowed(state);
   channel.onopen = () => {
     if (current()) post({ type: "egress-open", peerId: state.id });
   };
@@ -801,6 +975,7 @@ async function sendChannelPayload(
   const maximumMessageSize = state.peerConnection?.sctp?.maxMessageSize ?? Number.POSITIVE_INFINITY;
   for (const frame of encodeTeamWebRtcPayload(data, maximumMessageSize)) {
     await waitForWritableChannel(channel, DATA_CHANNEL_QUEUE_BYTES);
+    if (!strictLanDataAllowed(state)) throw new Error(sourceText("error.remote.channelNotOpen"));
     if (isString(frame)) channel.send(frame);
     else channel.send(frame);
   }
@@ -879,15 +1054,31 @@ function iceUfrag(sdp: string): string | undefined {
 }
 
 function usableIceServers(state: PeerState): RTCIceServer[] {
-  return state.privateNetwork ? [] : state.iceServers;
+  return state.privateNetwork || state.preferredLanOnly ? [] : state.iceServers;
 }
 
-function setPrivateNetwork(host: PeerState, privateNetwork: boolean): void {
-  if (host.role !== "host" || host.signalHost || host.privateNetwork === privateNetwork) return;
+function setNetworkRoute(
+  host: PeerState,
+  privateNetwork: boolean,
+  addresses: readonly string[],
+  preferredLanOnly: boolean,
+): void {
+  if (host.role !== "host" || host.signalHost) return;
+  const addressesChanged =
+    host.preferredLanAddresses.length !== addresses.length ||
+    host.preferredLanAddresses.some((address) => !addresses.includes(address));
+  const reconnect =
+    addressesChanged || host.preferredLanOnly !== preferredLanOnly || (privateNetwork && !host.privateNetwork);
   host.privateNetwork = privateNetwork;
+  host.preferredLanAddresses = addresses;
+  host.preferredLanOnly = preferredLanOnly;
   for (const client of [...host.clients.values()]) {
-    client.privateNetwork = privateNetwork;
-    if (privateNetwork) dropConnection(client);
+    if (reconnect) {
+      dropConnection(client);
+    } else {
+      client.privateNetwork = privateNetwork;
+      client.preferredLanAddresses = addresses;
+    }
   }
   post({ type: "ice-servers", peerId: host.id, iceServers: usableIceServers(host) });
 }
@@ -927,6 +1118,52 @@ function clearPathRecovery(state: PeerState): void {
 function requiredDescriptionSdp(description: RTCSessionDescriptionInit): string {
   if (!isString(description.sdp)) throw new Error("WebRTC did not create a session description.");
   return description.sdp;
+}
+
+function strictLanDataAllowed(state: PeerState): boolean {
+  return !state.preferredLanOnly || Boolean(state.peerConnection && checkIncomingRoute(state, state.peerConnection));
+}
+
+function checkIncomingRoute(state: PeerState, connection: RTCPeerConnection): boolean {
+  if (!state.signalHost) return true;
+  const pair = connection.sctp?.transport.iceTransport.getSelectedCandidatePair();
+  const local = pair?.local;
+  const remote = pair?.remote;
+  const preferred = Boolean(local?.candidate && isPreferredLanCandidate(local.candidate, state.preferredLanAddresses));
+  const relay = local?.type === "relay" || remote?.type === "relay";
+  if (state.preferredLanOnly && !isStrictLanPairAllowed(local, remote, state.preferredLanAddresses)) {
+    reportIncomingRoute(state, "blocked", local?.address, relay ? "relay" : undefined);
+    dropConnection(state);
+    return false;
+  }
+  if (pair) {
+    reportIncomingRoute(state, "selected", local?.address, relay ? "relay" : "p2p", preferred, remote?.address);
+  }
+  return true;
+}
+
+function reportIncomingRoute(
+  state: PeerState,
+  routeStatus: NonNullable<MainBridgeMessage["routeStatus"]>,
+  hostAddress?: string | null,
+  path?: "relay" | "p2p",
+  preferred?: boolean,
+  deviceAddress?: string | null,
+): void {
+  const routePolicy = state.preferredLanOnly ? "preferred-only" : state.privateNetwork ? "private" : "openbot";
+  const key = JSON.stringify([routeStatus, routePolicy, hostAddress, path, preferred, deviceAddress]);
+  if (state.lastIncomingRoute === key) return;
+  state.lastIncomingRoute = key;
+  post({
+    type: "incoming-route",
+    peerId: state.id,
+    routePolicy,
+    routeStatus,
+    ...(hostAddress ? { hostAddress } : {}),
+    ...(deviceAddress ? { deviceAddress } : {}),
+    ...(path ? { path } : {}),
+    ...(preferred === undefined ? {} : { preferred }),
+  });
 }
 
 async function reportSelectedPath(state: PeerState, connection: RTCPeerConnection): Promise<void> {
@@ -1057,6 +1294,7 @@ function disconnect(peerId: string): void {
 }
 
 function disconnectPeerConnection(state: PeerState): void {
+  clearLanAttempt(state);
   const socket = (state.signalHost ?? state).socket;
   if (state.connectionId && socket?.readyState === WebSocket.OPEN) {
     const message: SignalClientMessage = {

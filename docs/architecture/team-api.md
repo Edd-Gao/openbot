@@ -15,8 +15,16 @@ remote connection to the computer. With `private`, the host gives WebRTC no ICE 
 hidden page removes each local, remote, and SDP candidate that is not a `host` candidate on a private
 address (RFC 1918, 100.64.0.0/10, `fc00::/7`, or `.local`). A change to `private` closes the
 connected peers, so each one connects again without the relay. The Remote Desktop runtime reads its
-ICE servers from main for each stream and sends them to the viewer, so its media also has no relay.
-Its candidates are not filtered; a direct public IPv6 path stays possible.
+ICE servers from main for each stream. With no configured addresses, the private route gives the
+streamer no ICE servers and a direct public IPv6 path is possible.
+
+When a host configures preferred LAN addresses, the device connection and the remote desktop stream
+both give matching host candidates an initial two-second window. If that window expires, each
+connection follows the configured network route. Chat, files, browser live view and browser egress
+use the device connection. The remote desktop streamer binds its ICE sockets only to the listed
+local addresses in strict mode. It gives the viewer no ICE servers. The host refuses a remote
+desktop session while the configured policy requires a streamer version that is not installed.
+A list change closes the current paths so they use the new setting on reconnection.
 Mobile server labels in the drawer and connection settings describe the authenticated application
 connection, not membership or Signal presence. Each membership has its own transport and recovery controller while mobile is active.
 On a return to the app, the selected server connects first; the others become active when it is
