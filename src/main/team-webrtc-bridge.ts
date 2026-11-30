@@ -13,6 +13,15 @@ import { RemoteWorkflowError, remoteCall, remoteDecode } from "./remote-service-
 
 export type TeamWebRtcChannel = "rpc" | "events" | "files" | "desktop";
 
+export interface IncomingWebRtcRoute {
+  policy: "openbot" | "private" | "preferred-only";
+  status: "selected" | "blocked" | "no-configured-candidate";
+  hostAddress: string | undefined;
+  deviceAddress: string | undefined;
+  path: "p2p" | "relay" | undefined;
+  preferred: boolean | undefined;
+}
+
 interface TeamWebRtcBridgeEvents {
   accountProfileChanged: [peerId: string];
   accountServersChanged: [peerId: string];
@@ -43,6 +52,7 @@ interface TeamWebRtcBridgeEvents {
   egressClosed: [peerId: string];
   egressData: [peerId: string, data: string | ArrayBuffer];
   path: [peerId: string, path: "p2p" | "relay"];
+  incomingRoute: [peerId: string, route: IncomingWebRtcRoute];
   error: [peerId: string, code: string, message: string, terminal?: boolean];
   iceServers: [peerId: string, servers: RemoteDesktopIceServer[]];
 }
@@ -80,6 +90,11 @@ const bridgeMessageSchema = z
     url: z.string().optional(),
     errorCode: z.number().int().optional(),
     errorText: z.string().optional(),
+    routePolicy: z.enum(["openbot", "private", "preferred-only"]).optional(),
+    routeStatus: z.enum(["selected", "blocked", "no-configured-candidate"]).optional(),
+    hostAddress: z.string().max(253).optional(),
+    deviceAddress: z.string().max(253).optional(),
+    preferred: z.boolean().optional(),
     code: z.string().optional(),
     message: z.string().optional(),
     terminal: z.boolean().optional(),
@@ -108,11 +123,19 @@ type BridgeCommand =
       peer: "host" | "client";
       iceTransportPolicy: "all" | "relay";
       privateNetwork?: boolean;
+      preferredLanAddresses?: string[];
+      preferredLanOnly?: boolean;
       waitForHost?: boolean;
     }
   | { type: "prepare-signal"; peerId: string; signalUrl: string }
   | { type: "move-signal"; peerId: string; signalUrl: string; token: string }
-  | { type: "set-private-network"; peerId: string; privateNetwork: boolean }
+  | {
+      type: "set-private-network";
+      peerId: string;
+      privateNetwork: boolean;
+      preferredLanAddresses: string[];
+      preferredLanOnly: boolean;
+    }
   | {
       type:
         | "disconnect"
@@ -174,6 +197,8 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
       token: string;
       peer: "host" | "client";
       privateNetwork?: boolean;
+      preferredLanAddresses?: string[];
+      preferredLanOnly?: boolean;
       waitForHost?: boolean;
     },
   ) {
@@ -194,8 +219,17 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
     this: TeamWebRtcBridge,
     peerId: string,
     privateNetwork: boolean,
+    preferredLanAddresses: string[] = [],
+    preferredLanOnly = false,
   ) {
-    if (this.#port) yield* this.#command({ type: "set-private-network", peerId, privateNetwork });
+    if (this.#port)
+      yield* this.#command({
+        type: "set-private-network",
+        peerId,
+        privateNetwork,
+        preferredLanAddresses,
+        preferredLanOnly,
+      });
   }).bind(this);
 
   readonly prepareSignal = Effect.fn("TeamWebRtcBridge.prepareSignal")(function* (
@@ -499,7 +533,16 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
       logger.warn(
         `WebRTC ${message.side ?? "unknown"} connection cannot use ${iceServerErrorDetail(message.url ?? "", message.errorCode, message.errorText ?? "")}`,
       );
-    else if (message.type === "ice-servers" && message.iceServers) {
+    else if (message.type === "incoming-route" && message.routePolicy && message.routeStatus) {
+      this.emit("incomingRoute", message.peerId, {
+        policy: message.routePolicy,
+        status: message.routeStatus,
+        hostAddress: message.hostAddress,
+        deviceAddress: message.deviceAddress,
+        path: message.path,
+        preferred: message.preferred,
+      });
+    } else if (message.type === "ice-servers" && message.iceServers) {
       this.#iceServers.set(message.peerId, message.iceServers);
       this.emit("iceServers", message.peerId, structuredClone(message.iceServers));
     } else if (message.type === "data" && message.channel && message.data !== undefined)

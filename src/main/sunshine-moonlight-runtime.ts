@@ -314,6 +314,12 @@ export interface SunshineMoonlightRuntimeState {
 
 export type RemoteRuntimeSpawn = (executable: string, args: string[], options: SpawnOptions) => ChildProcess;
 
+export interface RemoteDesktopLanPolicy {
+  addresses: readonly string[];
+  only: boolean;
+  privateNetwork: boolean;
+}
+
 interface SunshineMoonlightRuntimeOptions {
   paths: RemoteDesktopRuntimePaths;
   stateDirectory: string;
@@ -322,6 +328,7 @@ interface SunshineMoonlightRuntimeOptions {
   getDisplays: () => RemoteDesktopDisplay[];
   getDisplayScreenOrigin?: ((displayId: string) => { x: number; y: number } | undefined) | undefined;
   getIceServers: () => Effect.Effect<RemoteDesktopIceServer[], RemoteDesktopOperationError>;
+  getLanPolicy?: () => Effect.Effect<RemoteDesktopLanPolicy | null, RemoteDesktopOperationError>;
   spawnProcess?: RemoteRuntimeSpawn;
   onDiagnostic?: ((source: "sunshine" | "moonlight", message: string) => void) | undefined;
   onExit?: (source: "sunshine" | "moonlight") => void;
@@ -1085,11 +1092,16 @@ export class SunshineMoonlightRuntime {
             return;
           }
           void runCauseEffect(
-            this.#options.getIceServers().pipe(
-              Effect.flatMap((servers) =>
+            Effect.gen({ self: this }, function* () {
+              const lanPolicy = yield* this.#options.getLanPolicy?.() ?? Effect.succeed(null);
+              const servers = lanPolicy?.only || lanPolicy?.privateNetwork ? [] : yield* this.#options.getIceServers();
+              const iceServers = servers.map((server) => ({ ...server, urls: arrayUrls(server.urls) }));
+              return lanPolicy ? { iceServers, lanPolicy } : iceServers;
+            }).pipe(
+              Effect.tap((configuration) =>
                 desktopSync(() => {
                   response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-                  response.end(JSON.stringify(servers.map((server) => ({ ...server, urls: arrayUrls(server.urls) }))));
+                  response.end(JSON.stringify(configuration));
                 }),
               ),
               Effect.catch(() =>
