@@ -1,0 +1,158 @@
+name: Build and release LAN AppImage
+
+on:
+  push:
+    branches:
+      - personal/preferred-lan-addresses-*
+
+permissions: {}
+
+concurrency:
+  group: lan-appimage-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  build:
+    if: github.repository == 'Edd-Gao/openbot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check branch and version
+        id: version
+        run: |
+          version=$(jq -er '.version' package.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF_NAME" == "personal/preferred-lan-addresses-$version" ]]
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/setup-bun
+
+      - name: Install Linux build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes \
+            cmake gcc-14 g++-14 ninja-build pkg-config clang libclang-dev \
+            libcap-dev libcurl4-openssl-dev libdrm-dev libevdev-dev libgbm-dev \
+            libminiupnpc-dev libnuma-dev libopus-dev libpulse-dev libssl-dev \
+            libsystemd-dev systemd-dev libudev-dev libva-dev libwayland-dev \
+            libx11-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb1-dev \
+            libxfixes-dev libxrandr-dev libxtst-dev python3-jinja2 \
+            python3-setuptools xvfb xauth libxtst6 apparmor
+
+      - name: Check the LAN patch
+        run: |
+          bun run lint
+          bun run i18n:check
+          bun run desktop:typecheck
+          bun run test:desktop -- \
+            src/main/remote-screen-lan-policy.test.ts \
+            src/renderer/src/features/settings/SettingsPreferredLanAddresses.test.tsx \
+            src/renderer/src/features/team/team-webrtc-preferred-lan.test.ts
+
+      - name: Build and test the patched native runtime
+        env:
+          CC: gcc-14
+          CXX: g++-14
+          CMAKE_GENERATOR: Ninja
+          OPENSSL_NO_VENDOR: "1"
+          OPENSSL_STATIC: "1"
+          OPENSSL_INCLUDE: /usr/include
+          OPENSSL_LIB_DIR: /usr/lib/x86_64-linux-gnu
+        run: |
+          lan_ip=$(ip -o -4 address show scope global | awk 'NR == 1 {split($4, a, "/"); print a[1]}')
+          test -n "$lan_ip"
+          OPENBOT_TEST_LAN_IP="$lan_ip" bun run build:remote-desktop-runtime
+          bun run verify:remote-desktop-runtime --linux
+          xvfb-run -a bun run test:remote-desktop-runtime
+
+      - name: Build the AppImage with fork updates
+        run: |
+          bun run voice:prepare-runtime
+          bun scripts/install-cua-driver.ts linux x64
+          bun run build
+          bun x electron-builder --linux AppImage --x64 --publish never
+
+      - name: Verify the extracted AppImage and update metadata
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          image="OpenBot-$VERSION-x86_64.AppImage"
+          extract=$(mktemp -d)
+          cd "$extract"
+          "$GITHUB_WORKSPACE/dist/$image" --appimage-extract > /dev/null
+          app="$extract/squashfs-root"
+          cd "$GITHUB_WORKSPACE"
+          runtime="$app/resources/remote-desktop-runtime/linux/x64"
+          cmp build/remote-desktop-runtime/linux/x64/streamer "$runtime/streamer"
+          test "$("$runtime/streamer" --openbot-lan-policy-version)" = 1
+          node scripts/verify-lan-appimage-update.mjs "$app/resources/app-update.yml" dist/latest-linux.yml "dist/$image" "$VERSION"
+
+          sudo chown root:root "$app/chrome-sandbox"
+          sudo chmod 4755 "$app/chrome-sandbox"
+          sudo tee /etc/apparmor.d/openbot-lan-ci > /dev/null <<PROFILE
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile openbot-lan-ci "$app/openbot" flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          sudo apparmor_parser -r /etc/apparmor.d/openbot-lan-ci
+          APPIMAGE="$GITHUB_WORKSPACE/dist/$image" xvfb-run -a bun run verify:package:linux "$app" --require-update-metadata
+          cd dist
+          sha256sum "$image" latest-linux.yml > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: verified-lan-appimage
+          path: |
+            dist/*.AppImage
+            dist/latest-linux.yml
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.repository == 'Edd-Gao/openbot'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: verified-lan-appimage
+          path: release-assets
+
+      - name: Publish verified assets
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha256sum -c SHA256SUMS.txt
+          tag="lan-v$VERSION"
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft,isPrerelease)
+          if jq -e --arg tag "$tag" 'any(.[]; .tagName == $tag and (.isDraft | not))' <<<"$releases" >/dev/null; then
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets
+            exit 0
+          fi
+          newest=$(jq -r '.[] | select((.isDraft or .isPrerelease) | not) | .tagName | select(test("^lan-v[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("lan-v")' <<<"$releases" | sort -V | tail -1)
+          if [[ -n "$newest" && "$(printf '%s\n' "$newest" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]]; then
+            echo "A later LAN version is already published."
+            exit 1
+          fi
+          gh release create "$tag" "OpenBot-$VERSION-x86_64.AppImage" latest-linux.yml SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "OpenBot $VERSION LAN for Linux x86_64" \
+            --notes "Based on nightly-labs/openbot v$VERSION. Includes preferred and strict LAN addresses. Updates use this fork. The Linux package launch, native LAN route, and update asset checksum passed CI."

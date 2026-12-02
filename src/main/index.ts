@@ -880,6 +880,7 @@ function registerIpcHandlers({
       openLink,
       remoteNetworkRoute,
       applyRemoteNetworkRoute: () => runCauseEffect(host.applyNetworkRoute()),
+      getIncomingConnections: () => host.getIncomingConnections(),
       remoteSessionCache,
       appBehavior,
       language,
