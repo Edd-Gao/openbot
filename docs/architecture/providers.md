@@ -1134,11 +1134,7 @@ account, and a second account with the same email is refused as already added. A
 client's browser with `provider-account-relay-v2`. A host with only `provider-account-relay-v1`, which
 names Codex and Claude only, signs the account in through the live view.
 
-The ACP server reports no plan usage. On macOS the Gemini quota uses the terminal CLI's status-line
-JSON for the 5-hour and weekly Gemini plan windows. The terminal email must match the OpenBot account.
-A disabled window, absent reading, API key, or external gateway gives no reading. The CLI gets a
-setting for this run only and receives no model prompt. On the other platforms, the CLI's headless
-`/usage` command reports plan usage, and Antigravity's
+The ACP server reports no plan usage. The CLI's headless `/usage` command does, and Antigravity's
 terms (clause 6, rewritten about 2026-11-30) permit the unmodified CLI in headless mode. So for CLI
 1.5.16 and later (`antigravityReportsUsage`; T3 Code testers confirmed the command on 1.5.16, 1.5.18
 and 1.5.20, and an older CLI may run it as a billed prompt) the driver's `readRateLimits`
@@ -1166,8 +1162,8 @@ kept for 60 s for each token file, its inode and its change time, so a new sign-
 ran `/usage` as a billed prompt: OpenBot stops reading usage with that executable until it restarts.
 `scripts/antigravity-usage-e2e.ts` checks these cases with a fake CLI.
 
-On platforms that use `/usage`, an idle account and an idle default provider start no process to
-read their usage (`usageLeavesSession`): they keep the reading of their last process until a window of it resets. A Gemini account is never in an account pool
+An idle account, and an idle default provider, start no process to read their usage
+(`usageLeavesSession`): they keep the reading of their last process until a window of it resets. A Gemini account is never in an account pool
 (`poolsProviderAccounts`): Google's forum answer says that it can suspend accounts that a tool
 switches automatically. `ProviderAccounts.pool` ignores a Gemini pool that an older version saved,
 and `setPool` refuses to turn one on (`error.provider.accountPoolUnsupported`) but turns one off.

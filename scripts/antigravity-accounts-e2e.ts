@@ -22,27 +22,11 @@ const TOKEN_FILE = "antigravity-oauth-token";
 const LEGACY_TOKEN_FILE = "acp_token.json";
 const MARKER = "openbot-token-imported";
 const SAME_EMAIL = "same.person@example.com";
-const PLAN_EMAIL = "plan@example.invalid";
 
 const fakeAntigravity = (version: string) => `#!/usr/bin/env node
 if (process.argv[2] === "--version") {
   process.stdout.write("${version}\\n");
   process.exit(0);
-}
-if (process.argv[2] === "--settings") {
-  const fs = require("node:fs");
-  const { execFileSync } = require("node:child_process");
-  const settings = JSON.parse(process.argv[3]);
-  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({
-    pid: process.pid, home: null, key: process.env.GEMINI_API_KEY ?? null, event: "status-line",
-  }) + String.fromCharCode(10));
-  execFileSync("/bin/sh", ["-c", settings.statusLine.command], { input: JSON.stringify({
-    email: "${PLAN_EMAIL}", quota: { "gemini-weekly": { remaining_fraction: 0.5 } },
-  }) });
-  process.stdin.resume();
-  process.stdin.on("end", () => process.exit(0));
-  setTimeout(() => process.exit(0), 1000);
-  return;
 }
 if (process.argv[2] === "-p") {
   const fs = require("node:fs");
@@ -196,12 +180,7 @@ interface Report {
     argv: string[][];
     wsl: (string | null | undefined)[];
   };
-  accountUsage?: {
-    googleRequests: string[];
-    reading: boolean;
-    tokenLinks: (string | null | undefined)[];
-    statusLineReads: number;
-  };
+  accountUsage?: { googleRequests: string[]; reading: boolean; tokenLinks: (string | null | undefined)[] };
   pool?: { error: string; savedPoolIgnored: boolean; turnedOff: boolean };
   idleUsage?: { processesStarted: number };
   busyReconnect?: { error: string; loggedOut: boolean; agentProcessKept: boolean };
@@ -393,12 +372,7 @@ try {
   runtime = createRuntime(await cli("1.5.20"), store);
   await runCauseEffect(runtime.ensureProvider("antigravity"));
   assert.equal(accountRows(runtime)?.length, 1, "the first account only");
-  process.env.FAKE_AGY_EMAIL = PLAN_EMAIL;
-  try {
-    await runCauseEffect(runtime.signInProviderAccountOnHost("antigravity", null, openPage));
-  } finally {
-    delete process.env.FAKE_AGY_EMAIL;
-  }
+  await runCauseEffect(runtime.signInProviderAccountOnHost("antigravity", null, openPage));
   const [account] = store.list("antigravity");
   assert.ok(account);
   const accountHome = store.home(account);
@@ -452,26 +426,19 @@ try {
   );
 
   const usage = await runCauseEffect(runtime.accountUsage());
-  const usageEvents = await entries();
   report.accountUsage = {
     googleRequests: [...googleRequests],
     reading: usage.limits.some((limit) => limit.accountId === account.id && (limit.primary || limit.secondary)),
-    tokenLinks: usageEvents.filter((entry) => entry.event === "usage").map((entry) => entry.target),
-    statusLineReads: usageEvents.filter((entry) => entry.event === "status-line").length,
+    tokenLinks: (await entries()).filter((entry) => entry.event === "usage").map((entry) => entry.target),
   };
   assert.deepEqual(report.accountUsage.googleRequests, [], "the usage read sends nothing to Google");
   assert.equal(report.accountUsage.reading, true, "the account shows its Gemini plan usage");
-  if (process.platform === "darwin") {
-    assert.ok(report.accountUsage.statusLineReads > 0, "macOS reads the Antigravity terminal status line");
-    assert.deepEqual(report.accountUsage.tokenLinks, [], "macOS does not call headless /usage");
-  } else {
-    const accountToken = await realpath(join(accountHome, "antigravity-acp", TOKEN_FILE));
-    assert.ok(report.accountUsage.tokenLinks.length > 0, "the Antigravity CLI read the usage");
-    assert.ok(
-      report.accountUsage.tokenLinks.every((target) => target === accountToken),
-      "the usage command reads only the account's own token",
-    );
-  }
+  const accountToken = await realpath(join(accountHome, "antigravity-acp", TOKEN_FILE));
+  assert.ok(report.accountUsage.tokenLinks.length > 0, "the Antigravity CLI read the usage");
+  assert.ok(
+    report.accountUsage.tokenLinks.every((target) => target === accountToken),
+    "the usage command reads only the account's own token",
+  );
 
   const poolExit = await Effect.runPromiseExit(runtime.setProviderAccountPool("antigravity", true, []));
   const poolError = Exit.isFailure(poolExit) ? Cause.squash(poolExit.cause) : null;
@@ -529,11 +496,7 @@ try {
   report.idleUsage = {
     processesStarted: (await entries()).filter((entry) => entry.event === "start").length - startsBeforeUsage,
   };
-  if (process.platform === "darwin") {
-    assert.ok(report.idleUsage.processesStarted > 0, "macOS can refresh the idle account's plan usage");
-  } else {
-    assert.equal(report.idleUsage.processesStarted, 0);
-  }
+  assert.equal(report.idleUsage.processesStarted, 0);
 
   await runCauseEffect(runtime.removeProviderAccount("antigravity", account.id));
   report.remove = { folderLeft: await exists(accountHome), rows: accountRows(runtime)?.length ?? 0 };
