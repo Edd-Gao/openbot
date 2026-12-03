@@ -69,7 +69,7 @@ index 42a5dbe1..9ef25249 100644
 +target_compile_features(openbot-setup-test PRIVATE cxx_std_20)
 +target_link_libraries(openbot-setup-test PRIVATE nlohmann_json::nlohmann_json ${APP_KIT_LIBRARY} ${APP_SERVICES_LIBRARY})
 diff --git a/package-lock.json b/package-lock.json
-index f8381b16..049b6fbb 100644
+index f8381b168b8e967b2195097613f233000d0bdac4..4e48ec2af0547922bdef7f0d12e54f79fe7e0503 100644
 --- a/package-lock.json
 +++ b/package-lock.json
 @@ -12,109 +12,42 @@
@@ -87,7 +87,7 @@ index f8381b16..049b6fbb 100644
          "@vitejs/plugin-vue": "6.0.7",
          "serve": "14.2.6",
 -        "vite": "6.4.2",
-+        "vite": "^6.4.4",
++        "vite": "6.4.6",
          "vite-plugin-ejs": "1.7.0"
        }
      },
@@ -854,6 +854,19 @@ index f8381b16..049b6fbb 100644
        }
      },
      "node_modules/concat-map": {
+@@ -1748,9 +1452,9 @@
+       }
+     },
+     "node_modules/cross-spawn": {
+-      "version": "7.0.6",
+-      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
+-      "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
++      "version": "7.1.2",
++      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
++      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
+       "dev": true,
+       "license": "MIT",
+       "dependencies": {
 @@ -1798,6 +1502,17 @@
          "node": ">=4.0.0"
        }
@@ -949,15 +962,7 @@ index f8381b16..049b6fbb 100644
        "funding": [
          {
            "type": "github",
-@@ -2376,6 +2067,7 @@
-       "integrity": "sha512-QP88BAKvMam/3NxH6vj2o21R6MjxZUAd6nlwAS/pnGvN9IVLocLHxGYIzFhg6fUQ+5th6P4dv4eW9jX3DSIj7A==",
-       "dev": true,
-       "license": "MIT",
-+      "peer": true,
-       "engines": {
-         "node": ">=12"
-       },
-@@ -2384,9 +2076,9 @@
+@@ -2384,9 +2075,9 @@
        }
      },
      "node_modules/postcss": {
@@ -970,7 +975,7 @@ index f8381b16..049b6fbb 100644
        "funding": [
          {
            "type": "opencollective",
-@@ -2403,9 +2095,9 @@
+@@ -2403,9 +2094,9 @@
        ],
        "license": "MIT",
        "dependencies": {
@@ -982,7 +987,7 @@ index f8381b16..049b6fbb 100644
        },
        "engines": {
          "node": "^10 || ^12 || >=14"
-@@ -2537,19 +2229,6 @@
+@@ -2537,19 +2228,6 @@
        ],
        "license": "MIT"
      },
@@ -1002,7 +1007,7 @@ index f8381b16..049b6fbb 100644
      "node_modules/serve": {
        "version": "14.2.6",
        "resolved": "https://registry.npmjs.org/serve/-/serve-14.2.6.tgz",
-@@ -2646,9 +2325,9 @@
+@@ -2646,9 +2324,9 @@
        "license": "ISC"
      },
      "node_modules/source-map-js": {
@@ -1015,7 +1020,7 @@ index f8381b16..049b6fbb 100644
        "license": "BSD-3-Clause",
        "engines": {
          "node": ">=0.10.0"
-@@ -2738,16 +2417,6 @@
+@@ -2738,16 +2416,6 @@
          "url": "https://github.com/sponsors/SuperchupuDev"
        }
      },
@@ -1032,7 +1037,7 @@ index f8381b16..049b6fbb 100644
      "node_modules/type-fest": {
        "version": "2.19.0",
        "resolved": "https://registry.npmjs.org/type-fest/-/type-fest-2.19.0.tgz",
-@@ -2761,37 +2430,6 @@
+@@ -2761,37 +2429,6 @@
          "url": "https://github.com/sponsors/sindresorhus"
        }
      },
@@ -1070,23 +1075,20 @@ index f8381b16..049b6fbb 100644
      "node_modules/update-check": {
        "version": "1.5.4",
        "resolved": "https://registry.npmjs.org/update-check/-/update-check-1.5.4.tgz",
-@@ -2814,11 +2452,12 @@
+@@ -2814,9 +2451,9 @@
        }
      },
      "node_modules/vite": {
 -      "version": "6.4.2",
 -      "resolved": "https://registry.npmjs.org/vite/-/vite-6.4.2.tgz",
 -      "integrity": "sha512-2N/55r4JDJ4gdrCvGgINMy+HH3iRpNIz8K6SFwVsA+JbQScLiC+clmAxBgwiSPgcG9U15QmvqCGWzMbqda5zGQ==",
-+      "version": "6.4.4",
-+      "resolved": "https://registry.npmjs.org/vite/-/vite-6.4.4.tgz",
-+      "integrity": "sha512-xGjU/SyjeNyb0E4KxXBvYz/1C+3JXuujvf2hXNOtnlcE+58o5ajd9N2/n2VhkiJvpCP2qQasnUpx5PXNeI+p1Q==",
++      "version": "6.4.6",
++      "resolved": "https://registry.npmjs.org/vite/-/vite-6.4.6.tgz",
++      "integrity": "sha512-RtsraAwEG68idOA6iUOoIpOlcSKROnf815aIq9qHTSrDNpLoBrBa12suyfcEd8qn0xwOVQI1Yhm1GbmTjF600A==",
        "dev": true,
        "license": "MIT",
-+      "peer": true,
        "dependencies": {
-         "esbuild": "^0.25.0",
-         "fdir": "^6.4.4",
-@@ -2902,16 +2541,17 @@
+@@ -2902,16 +2539,16 @@
        }
      },
      "node_modules/vue": {
@@ -1097,7 +1099,6 @@ index f8381b16..049b6fbb 100644
 +      "resolved": "https://registry.npmjs.org/vue/-/vue-3.5.43.tgz",
 +      "integrity": "sha512-o5qZoksdnjIKvW1srZ3ab7pcDNYAerBjRe54D0LBLfRdCYFrSgBHVXokMas35czQc0//lmx4/tuY4ZNQ+Rf2Ng==",
        "license": "MIT",
-+      "peer": true,
        "dependencies": {
 -        "@vue/compiler-dom": "3.5.34",
 -        "@vue/compiler-sfc": "3.5.34",
@@ -1112,7 +1113,7 @@ index f8381b16..049b6fbb 100644
        },
        "peerDependencies": {
          "typescript": "*"
-@@ -2923,18 +2563,18 @@
+@@ -2923,18 +2560,18 @@
        }
      },
      "node_modules/vue-i18n": {
@@ -1138,7 +1139,7 @@ index f8381b16..049b6fbb 100644
        },
        "funding": {
          "url": "https://github.com/sponsors/kazupon"
-@@ -2952,13 +2592,6 @@
+@@ -2952,13 +2589,6 @@
          "vue": "^3"
        }
      },
@@ -1152,7 +1153,7 @@ index f8381b16..049b6fbb 100644
      "node_modules/which": {
        "version": "2.0.2",
        "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
-@@ -3021,16 +2654,6 @@
+@@ -3021,16 +2651,6 @@
        "funding": {
          "url": "https://github.com/chalk/ansi-styles?sponsor=1"
        }
@@ -1170,7 +1171,7 @@ index f8381b16..049b6fbb 100644
    }
  }
 diff --git a/package.json b/package.json
-index f95d49f9..c85fcf15 100644
+index f95d49f9bf27a8d7022ede4d273133b17a7e5a35..8c8e8a09b88c283c1a343338530dfbcb854aee7f 100644
 --- a/package.json
 +++ b/package.json
 @@ -13,15 +13,19 @@
@@ -1188,7 +1189,7 @@ index f95d49f9..c85fcf15 100644
      "@vitejs/plugin-vue": "6.0.7",
      "serve": "14.2.6",
 -    "vite": "6.4.2",
-+    "vite": "^6.4.4",
++    "vite": "6.4.6",
      "vite-plugin-ejs": "1.7.0"
 +  },
 +  "overrides": {

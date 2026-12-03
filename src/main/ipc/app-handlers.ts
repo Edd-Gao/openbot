@@ -13,10 +13,11 @@ import {
   type ExternalLinkBrowser,
   externalLinkAppName,
   GROK_BOT_EXPORT_URL,
+  type IncomingDeviceConnection,
 } from "@openbot/contracts/ipc";
 import type { AppTranslate } from "@openbot/i18n";
 import { analyticsOnByDefault } from "@openbot/telemetry";
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import { app, type BrowserWindow, dialog, type OpenDialogOptions, type WebContents } from "electron";
 import { version as developmentVersion } from "../../../package.json";
 import type { AgentService } from "../../backend/agent-service";
@@ -126,6 +127,7 @@ export interface AppIpcDependencies {
   remoteSessionReuse: RemoteSessionReusePreferenceStore;
   remoteNetworkRoute: RemoteNetworkRoutePreferenceStore;
   applyRemoteNetworkRoute: () => Promise<void>;
+  getIncomingConnections: () => IncomingDeviceConnection[];
   remoteSessionCache: RemoteSessionCache;
   externalLinkPreference: ExternalLinkPreferenceStore;
   externalLinks: ExternalLinkOpener;
@@ -164,6 +166,7 @@ export function appIpcHandlers({
   remoteSessionReuse,
   remoteNetworkRoute,
   applyRemoteNetworkRoute,
+  getIncomingConnections,
   remoteSessionCache,
   externalLinkPreference,
   externalLinks,
@@ -187,6 +190,7 @@ export function appIpcHandlers({
   resources,
   startup,
 }: AppIpcDependencies): Pick<IpcGroupHandlers, "app" | "maintenance"> {
+  const networkChanges = Semaphore.makeUnsafe(1);
   return {
     app: {
       getAppInfo: handler((): AppInfo => {
@@ -243,17 +247,27 @@ export function appIpcHandlers({
       }),
       getRemoteNetworkRoute: handler(() => ({
         ...remoteNetworkRoute.get(),
+        incomingConnections: getIncomingConnections(),
         tailscaleConnected: isTailscaleConnected(),
       })),
-      setRemoteNetworkRoute: payloadHandler(parseRemoteNetworkRoutePreference, async (parsed) => {
-        const previous = remoteNetworkRoute.get();
-        const saved = await runCauseEffect(remoteNetworkRoute.set(parsed));
-        await applyRemoteNetworkRoute().catch(async (error: unknown) => {
-          await runCauseEffect(remoteNetworkRoute.set(previous));
-          throw error;
-        });
-        return { ...saved, tailscaleConnected: isTailscaleConnected() };
-      }),
+      setRemoteNetworkRoute: payloadHandler(parseRemoteNetworkRoutePreference, (parsed) =>
+        runCauseEffect(
+          networkChanges.withPermit(
+            Effect.gen(function* () {
+              const previous = remoteNetworkRoute.get();
+              const next = { ...previous, ...parsed };
+              if (next.preferredLanOnly && !next.preferredLanAddresses?.length) {
+                return yield* Effect.fail({ cause: new Error("Strict LAN mode requires at least one address.") });
+              }
+              const saved = yield* remoteNetworkRoute.set(next);
+              yield* Effect.tryPromise({ try: applyRemoteNetworkRoute, catch: (cause) => ({ cause }) }).pipe(
+                Effect.tapError(() => remoteNetworkRoute.set(previous)),
+              );
+              return { ...saved, tailscaleConnected: isTailscaleConnected() };
+            }),
+          ),
+        ),
+      ),
       getAppBehaviorPreference: handler(() => runCauseEffect(appBehavior.get())),
       setAppBehaviorPreference: payloadHandler(parseAppBehaviorPreferenceChange, (parsed) =>
         runCauseEffect(appBehavior.set(parsed)),
