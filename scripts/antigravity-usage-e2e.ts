@@ -18,6 +18,7 @@ const OUT = resolve(import.meta.dirname, "../.openbot-build/antigravity-usage-e2
 const TOKEN_FILE = "antigravity-oauth-token";
 const FIRST = "first@example.com";
 const SECOND = "second@example.com";
+const ARGON_ONLY = "argon-only@example.com";
 const SIGNED_OUT = "signed-out@example.com";
 const PROMPTED = "prompted@example.com";
 const SAVED_KEY = "fake-gemini-key";
@@ -73,6 +74,17 @@ const SECOND_USAGE = usageAnswer([
   {
     name: "Gemini 4 Argon",
     buckets: [{ id: "gemini-argon-weekly", window: "weekly", remaining_fraction: 0, reset_time: ARGON_RESET }],
+  },
+]);
+
+const ARGON_ONLY_USAGE = usageAnswer([
+  {
+    name: "Claude and GPT models",
+    buckets: [{ id: "3p-weekly", window: "weekly", remaining_fraction: 0, reset_time: WEEK_RESET }],
+  },
+  {
+    name: "Gemini 4 Argon",
+    buckets: [{ id: "gemini-argon-weekly", window: "weekly", remaining_fraction: 0.25, reset_time: ARGON_RESET }],
   },
 ]);
 
@@ -181,6 +193,7 @@ interface Report {
   cli?: AgentCliInfo;
   firstAccount?: UsageCase & { homeRemoved: boolean; tokenUnchanged: boolean };
   secondAccount?: UsageCase;
+  argonOnly?: UsageCase;
   savedKey?: UsageCase;
   noToken?: UsageCase;
   signedOut?: UsageCase & { processStopped: boolean };
@@ -200,7 +213,13 @@ process.env.GEMINI_API_KEY = "a-key-in-the-app-environment";
 delete process.env.OPENBOT_ANTIGRAVITY_PATH;
 await writeFile(
   answers,
-  JSON.stringify({ [FIRST]: FIRST_USAGE, [SECOND]: SECOND_USAGE, [SIGNED_OUT]: "signin", [PROMPTED]: "prompt" }),
+  JSON.stringify({
+    [FIRST]: FIRST_USAGE,
+    [SECOND]: SECOND_USAGE,
+    [ARGON_ONLY]: ARGON_ONLY_USAGE,
+    [SIGNED_OUT]: "signin",
+    [PROMPTED]: "prompt",
+  }),
 );
 
 async function entries(): Promise<LogEntry[]> {
@@ -369,6 +388,19 @@ try {
     secondary: { usedPercent: 100, windowDurationMins: 10_080, resetsAt: at(ARGON_RESET) },
   });
   assert.equal(report.secondAccount.readings[2]?.rateLimits ?? null, null, "no Claude pool, no Claude reading");
+
+  process.env.GEMINI_HOME = (await signedInHome("argon-only-gemini", ARGON_ONLY)).home;
+  report.argonOnly = await readUsage(cli, "Gemini without a general pool", [null, "claude-opus-5-5"]);
+  assert.deepEqual(
+    report.argonOnly.readings[0]?.rateLimits?.secondary,
+    {
+      usedPercent: 75,
+      windowDurationMins: 10_080,
+      resetsAt: at(ARGON_RESET),
+    },
+    "the default ring shows the Gemini pool even if a third-party pool comes first",
+  );
+  assert.equal(report.argonOnly.readings[1]?.rateLimits?.secondary?.usedPercent, 100, "Claude keeps its own pool");
 
   const keyed = await signedInHome("key-gemini", FIRST);
   process.env.GEMINI_HOME = keyed.home;
