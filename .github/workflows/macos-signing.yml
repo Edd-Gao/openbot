@@ -46,15 +46,27 @@ jobs:
 
       - uses: ./.github/actions/setup-bun
 
-      - name: Install and verify native runtimes
+      - name: Install remote desktop build dependencies
+        run: |
+          brew install cmake ninja node pkgconf icu4c@78 miniupnpc openssl@3 opus
+          if brew list openssl@4 >/dev/null 2>&1; then brew unlink openssl@4; fi
+          brew link --force --overwrite openssl@3
+
+      - name: Build and test the LAN remote desktop runtime
+        env:
+          CMAKE_GENERATOR: Ninja
+        run: |
+          bun run build:remote-desktop-runtime
+          bun run verify:remote-desktop-runtime
+          bun run test:remote-desktop-runtime
+
+      - name: Install remaining native runtimes
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           bun run install:codex-runtime
           bun run install:claude-runtime
           bun run install:grok-runtime
-          bun run install:remote-desktop-runtime
-          bun run verify:remote-desktop-runtime
           bun run prepare:cua-driver
 
       - name: Build the application
