@@ -1,0 +1,117 @@
+name: Build and verify signed macOS arm64 package
+
+on:
+  push:
+    branches:
+      - personal/macos-signing
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-signing
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.repository == 'Edd-Gao/openbot' && github.ref == 'refs/heads/personal/macos-signing'
+    runs-on: macos-15
+    timeout-minutes: 75
+    environment: macos-signing
+    steps:
+      - name: Check signing credentials
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          missing=()
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then missing+=("$name"); fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing macos-signing credentials or settings: ${missing[*]}"
+            exit 1
+          fi
+          [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+          [[ "$(uname -m)" == arm64 ]]
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+
+      - name: Install and verify native runtimes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bun run install:codex-runtime
+          bun run install:claude-runtime
+          bun run install:grok-runtime
+          bun run install:remote-desktop-runtime
+          bun run verify:remote-desktop-runtime
+          bun run prepare:cua-driver
+
+      - name: Build the application
+        run: |
+          bun run voice:prepare-runtime
+          bun run build
+
+      - name: Sign and notarize the application
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          entitlements="$RUNNER_TEMP/openbot-fork-entitlements.plist"
+          cp build/entitlements.mac.plist "$entitlements"
+          /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.associated-domains' "$entitlements"
+          /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.team-identifier' "$entitlements"
+          plutil -lint "$entitlements"
+          bun x electron-builder --mac --arm64 --publish never \
+            --config.forceCodeSigning=true \
+            --config.mac.entitlements="$entitlements" \
+            --config.mac.extendInfo.ElectronTeamID="$APPLE_TEAM_ID"
+
+      - name: Verify signature, notarization, and update files
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          app="dist/mac-arm64/OpenBot.app"
+          contents="$app/Contents"
+          runtime="$contents/Resources/remote-desktop-runtime/darwin/arm64"
+          test "$(lipo -archs "$contents/MacOS/OpenBot")" = arm64
+          test "$(plutil -extract ElectronTeamID raw "$contents/Info.plist")" = "$APPLE_TEAM_ID"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -d --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
+          codesign -d --verbose=4 "$app" 2>&1 | grep -F 'Authority=Developer ID Application:'
+          codesign --verify --deep --strict --verbose=2 "$runtime/Sunshine.app"
+          codesign --verify --strict --verbose=2 "$runtime/web-server"
+          codesign --verify --strict --verbose=2 "$runtime/streamer"
+          spctl --assess --type execute --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          grep -Fx 'owner: Edd-Gao' "$contents/Resources/app-update.yml"
+          grep -Fx 'repo: openbot' "$contents/Resources/app-update.yml"
+          bun run verify:update-artifacts macos
+          cd dist
+          shasum -a 256 *.dmg *.zip latest-mac.yml > SHA256SUMS-macos-arm64.txt
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: openbot-signed-macos-arm64
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.blockmap
+            dist/latest-mac.yml
+            dist/SHA256SUMS-macos-arm64.txt
+          if-no-files-found: error
