@@ -302,22 +302,11 @@ function antigravityRateLimits(groups: readonly QuotaGroup[], model: string | nu
   const shown = groups.filter((group) => group.primary || group.secondary);
   const group = model
     ? usageGroupForModel(shown, model)
-    : (shown.find((entry) => entry.models.includes("gemini")) ??
-      shown.find((entry) => entry.models.some((name) => name.startsWith("gemini "))) ??
-      mostUsedPlanGroup(shown));
+    : (shown.find((entry) => entry.models.includes("gemini")) ?? shown[0]);
   if (!group) return NO_USAGE;
   return {
     rateLimits: { limitId: "antigravity", primary: group.primary, secondary: group.secondary },
     rateLimitsByLimitId: null,
     groups: shown.map((entry) => ({ ...entry, models: [...entry.models] })),
   };
-}
-
-function mostUsedPlanGroup(groups: readonly QuotaGroup[]): QuotaGroup | undefined {
-  const usedPercent = (group: QuotaGroup) =>
-    Math.max(group.primary?.usedPercent ?? 0, group.secondary?.usedPercent ?? 0);
-  return groups.reduce<QuotaGroup | undefined>(
-    (most, group) => (most && usedPercent(most) >= usedPercent(group) ? most : group),
-    undefined,
-  );
 }
