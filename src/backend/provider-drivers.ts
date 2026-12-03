@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { type ClientSideConnection, type InitializeResponse, RequestError } from "@agentclientprotocol/sdk";
+import { accountUsageCoversModel } from "@openbot/contracts/agent-providers";
 import {
   type AgentAuthState,
   type AgentModelOption,
@@ -42,6 +43,7 @@ import { readMuseAccount } from "./agent/muse-login";
 import { claudeModelName, modelsAfterOpenCodeDiscoveryFailure, serviceTierFields } from "./agent/provider-models";
 import type { TurnContext } from "./agent/turn-context";
 import type { AgentClient } from "./agent-client";
+import { readAntigravityPlanQuota } from "./antigravity-plan-quota";
 import { ANTIGRAVITY_TOKEN_FILE, importAntigravityToken, readAntigravityEmail } from "./antigravity-token-import";
 import { readAntigravityUsage } from "./antigravity-usage";
 import { CodexAppServerClient } from "./app-server-client";
@@ -1008,7 +1010,7 @@ export const BUILT_IN_PROVIDER_DRIVERS: readonly BuiltInProviderDriver[] = [
       signIn: ANTIGRAVITY_SIGN_IN,
       codeSignIn: { flow: "paste", command: ANTIGRAVITY_ACCOUNT_CODE_SIGN_IN },
       supports: (cli) => antigravityTakesStateFolders(cli.version),
-      usageLeavesSession: true,
+      usageLeavesSession: process.platform !== "darwin",
       readOwnEmail: () => readAntigravityEmail(join(antigravityAppDataDir(process.env), ANTIGRAVITY_TOKEN_FILE)),
     },
     signOut: {
@@ -1044,15 +1046,28 @@ export const BUILT_IN_PROVIDER_DRIVERS: readonly BuiltInProviderDriver[] = [
           antigravityUsesSavedKey(context)
             ? Effect.succeed({ email: null })
             : readAntigravityEmail(antigravityTokenFile(context)).pipe(Effect.map((email) => ({ email }))),
-        readRateLimits: (_connection, model) =>
-          antigravityUsesSavedKey(context)
-            ? Effect.succeed({ rateLimits: null, rateLimitsByLimitId: null })
-            : readAntigravityUsage({
-                executable: cli.executable,
-                version: cli.version,
-                appDataDir: antigravityAppDataDir({ ...process.env, ...context.accountEnvironment }),
-                model,
-              }).pipe(Effect.mapError((failure) => providerFailure(failure.cause))),
+        readRateLimits: (_connection, model) => {
+          if (antigravityUsesSavedKey(context)) {
+            return Effect.succeed({ rateLimits: null, rateLimitsByLimitId: null });
+          }
+          if (process.platform === "darwin") {
+            const environment = context.providerEnvironment?.("antigravity") ?? {};
+            if (
+              "GEMINI_API_KEY" in environment ||
+              "AGY_LLM_GATEWAY_URL" in environment ||
+              !accountUsageCoversModel("antigravity", model)
+            ) {
+              return Effect.succeed({ rateLimits: null, rateLimitsByLimitId: null });
+            }
+            return readAntigravityPlanQuota(cli.executable, antigravityTokenFile(context));
+          }
+          return readAntigravityUsage({
+            executable: cli.executable,
+            version: cli.version,
+            appDataDir: antigravityAppDataDir({ ...process.env, ...context.accountEnvironment }),
+            model,
+          }).pipe(Effect.mapError((failure) => providerFailure(failure.cause)));
+        },
       }),
     createProfileClient: (cli, timeout, context) =>
       new AcpAgentClient(cli, timeout, {

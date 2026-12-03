@@ -46,6 +46,11 @@ jobs:
 
       - uses: ./.github/actions/setup-bun
 
+      - name: Check Gemini plan usage on macOS
+        run: |
+          node --import tsx scripts/antigravity-plan-quota-e2e.ts
+          bun run test:antigravity-accounts
+
       - name: Install remote desktop build dependencies
         run: |
           brew install cmake ninja node pkgconf icu4c@78 miniupnpc openssl@3 opus

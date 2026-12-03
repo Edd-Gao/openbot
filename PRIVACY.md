@@ -2227,7 +2227,10 @@ do not revoke the sign-in at Google; remove Antigravity's access in your Google 
 apply: <https://antigravity.google/terms>.
 Gemini agents stay on this computer: OpenBot does not show them to team members.
 
-OpenBot does not call Google's internal Code Assist service. For the Usage page it runs the
+OpenBot does not call Google's internal Code Assist service. On macOS, the Antigravity terminal
+CLI reads Gemini plan limits using its own login and writes its status-line data to a private
+temporary file. OpenBot matches the email to the OpenBot account, removes the file, and does not
+include it in logs or diagnostics. On other platforms, for the Usage page OpenBot runs the
 Antigravity CLI's own `/usage` command, which asks Google for the plan limits of that account. Each run
 gets a new temporary home folder with a link to the account's token file, and the folder is deleted
 after the run; OpenBot does not read or copy the token. OpenBot reads the server's token file only for
