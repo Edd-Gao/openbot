@@ -87,7 +87,7 @@ index f8381b16..8cd52e5d 100644
          "@vitejs/plugin-vue": "6.0.7",
          "serve": "14.2.6",
 -        "vite": "6.4.2",
-+        "vite": "^6.4.4",
++        "vite": "6.4.6",
          "vite-plugin-ejs": "1.7.0"
        }
      },
@@ -962,15 +962,7 @@ index f8381b16..8cd52e5d 100644
        "funding": [
          {
            "type": "github",
-@@ -2376,6 +2067,7 @@
-       "integrity": "sha512-QP88BAKvMam/3NxH6vj2o21R6MjxZUAd6nlwAS/pnGvN9IVLocLHxGYIzFhg6fUQ+5th6P4dv4eW9jX3DSIj7A==",
-       "dev": true,
-       "license": "MIT",
-+      "peer": true,
-       "engines": {
-         "node": ">=12"
-       },
-@@ -2384,9 +2076,9 @@
+@@ -2384,9 +2075,9 @@
        }
      },
      "node_modules/postcss": {
@@ -983,7 +975,7 @@ index f8381b16..8cd52e5d 100644
        "funding": [
          {
            "type": "opencollective",
-@@ -2403,9 +2095,9 @@
+@@ -2403,9 +2094,9 @@
        ],
        "license": "MIT",
        "dependencies": {
@@ -995,7 +987,7 @@ index f8381b16..8cd52e5d 100644
        },
        "engines": {
          "node": "^10 || ^12 || >=14"
-@@ -2537,19 +2229,6 @@
+@@ -2537,19 +2228,6 @@
        ],
        "license": "MIT"
      },
@@ -1015,7 +1007,7 @@ index f8381b16..8cd52e5d 100644
      "node_modules/serve": {
        "version": "14.2.6",
        "resolved": "https://registry.npmjs.org/serve/-/serve-14.2.6.tgz",
-@@ -2646,9 +2325,9 @@
+@@ -2646,9 +2324,9 @@
        "license": "ISC"
      },
      "node_modules/source-map-js": {
@@ -1028,7 +1020,7 @@ index f8381b16..8cd52e5d 100644
        "license": "BSD-3-Clause",
        "engines": {
          "node": ">=0.10.0"
-@@ -2738,16 +2417,6 @@
+@@ -2738,16 +2416,6 @@
          "url": "https://github.com/sponsors/SuperchupuDev"
        }
      },
@@ -1045,7 +1037,7 @@ index f8381b16..8cd52e5d 100644
      "node_modules/type-fest": {
        "version": "2.19.0",
        "resolved": "https://registry.npmjs.org/type-fest/-/type-fest-2.19.0.tgz",
-@@ -2761,37 +2430,6 @@
+@@ -2761,37 +2429,6 @@
          "url": "https://github.com/sponsors/sindresorhus"
        }
      },
@@ -1083,23 +1075,20 @@ index f8381b16..8cd52e5d 100644
      "node_modules/update-check": {
        "version": "1.5.4",
        "resolved": "https://registry.npmjs.org/update-check/-/update-check-1.5.4.tgz",
-@@ -2814,11 +2452,12 @@
+@@ -2814,9 +2451,9 @@
        }
      },
      "node_modules/vite": {
 -      "version": "6.4.2",
 -      "resolved": "https://registry.npmjs.org/vite/-/vite-6.4.2.tgz",
 -      "integrity": "sha512-2N/55r4JDJ4gdrCvGgINMy+HH3iRpNIz8K6SFwVsA+JbQScLiC+clmAxBgwiSPgcG9U15QmvqCGWzMbqda5zGQ==",
-+      "version": "6.4.4",
-+      "resolved": "https://registry.npmjs.org/vite/-/vite-6.4.4.tgz",
-+      "integrity": "sha512-xGjU/SyjeNyb0E4KxXBvYz/1C+3JXuujvf2hXNOtnlcE+58o5ajd9N2/n2VhkiJvpCP2qQasnUpx5PXNeI+p1Q==",
++      "version": "6.4.6",
++      "resolved": "https://registry.npmjs.org/vite/-/vite-6.4.6.tgz",
++      "integrity": "sha512-RtsraAwEG68idOA6iUOoIpOlcSKROnf815aIq9qHTSrDNpLoBrBa12suyfcEd8qn0xwOVQI1Yhm1GbmTjF600A==",
        "dev": true,
        "license": "MIT",
-+      "peer": true,
        "dependencies": {
-         "esbuild": "^0.25.0",
-         "fdir": "^6.4.4",
-@@ -2902,16 +2541,17 @@
+@@ -2902,16 +2539,16 @@
        }
      },
      "node_modules/vue": {
@@ -1110,7 +1099,6 @@ index f8381b16..8cd52e5d 100644
 +      "resolved": "https://registry.npmjs.org/vue/-/vue-3.5.43.tgz",
 +      "integrity": "sha512-o5qZoksdnjIKvW1srZ3ab7pcDNYAerBjRe54D0LBLfRdCYFrSgBHVXokMas35czQc0//lmx4/tuY4ZNQ+Rf2Ng==",
        "license": "MIT",
-+      "peer": true,
        "dependencies": {
 -        "@vue/compiler-dom": "3.5.34",
 -        "@vue/compiler-sfc": "3.5.34",
@@ -1125,7 +1113,7 @@ index f8381b16..8cd52e5d 100644
        },
        "peerDependencies": {
          "typescript": "*"
-@@ -2923,18 +2563,18 @@
+@@ -2923,18 +2560,18 @@
        }
      },
      "node_modules/vue-i18n": {
@@ -1151,7 +1139,7 @@ index f8381b16..8cd52e5d 100644
        },
        "funding": {
          "url": "https://github.com/sponsors/kazupon"
-@@ -2952,13 +2592,6 @@
+@@ -2952,13 +2589,6 @@
          "vue": "^3"
        }
      },
@@ -1165,7 +1153,7 @@ index f8381b16..8cd52e5d 100644
      "node_modules/which": {
        "version": "2.0.2",
        "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
-@@ -3021,16 +2654,6 @@
+@@ -3021,16 +2651,6 @@
        "funding": {
          "url": "https://github.com/chalk/ansi-styles?sponsor=1"
        }
@@ -1201,7 +1189,7 @@ index f95d49f9..5a977a35 100644
      "@vitejs/plugin-vue": "6.0.7",
      "serve": "14.2.6",
 -    "vite": "6.4.2",
-+    "vite": "^6.4.4",
++    "vite": "6.4.6",
      "vite-plugin-ejs": "1.7.0"
 +  },
 +  "overrides": {
@@ -5099,3 +5087,29 @@ index 568aae41..1e1cb4ea 100644
      ],
      root: resolve(assetsSrcPath),
      build: {
+diff --git a/cmake/dependencies/Boost_Sunshine.cmake b/cmake/dependencies/Boost_Sunshine.cmake
+index f0ff9a7..403369a 100644
+--- a/cmake/dependencies/Boost_Sunshine.cmake
++++ b/cmake/dependencies/Boost_Sunshine.cmake
+@@ -72,6 +72,8 @@ if(NOT Boost_FOUND)
+                 Boost
+                 URL ${BOOST_URL}
+                 URL_HASH ${BOOST_HASH}
++                PATCH_COMMAND ${CMAKE_COMMAND} "-Dboost_source=<SOURCE_DIR>" -P
++                    "${CMAKE_CURRENT_LIST_DIR}/Patch_Boost_Locale.cmake"
+                 SYSTEM  # requires CMake 3.25+
+                 OVERRIDE_FIND_PACKAGE  # requires CMake 3.24+, but we have a macro to handle it for other versions
+         )
+diff --git a/cmake/dependencies/Patch_Boost_Locale.cmake b/cmake/dependencies/Patch_Boost_Locale.cmake
+new file mode 100644
+index 0000000..60bcda4
+--- /dev/null
++++ b/cmake/dependencies/Patch_Boost_Locale.cmake
+@@ -0,0 +1,7 @@
++# Boost 1.89 includes locale.hpp alongside the locale subdirectory.
++set(locale_cmake "${boost_source}/libs/locale/CMakeLists.txt")
++file(READ "${locale_cmake}" contents)
++string(REPLACE [[include/boost/locale" PREFIX "headers"]] [[include/boost" PREFIX "headers"]] patched "${contents}")
++if(NOT contents STREQUAL patched)
++    file(WRITE "${locale_cmake}" "${patched}")
++endif()

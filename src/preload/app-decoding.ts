@@ -65,6 +65,7 @@ import {
   type DetectedModelServer,
   type DiscoverModelsResult,
   decodeExternalLinkTarget,
+  decodePreferredLanAddresses,
   decodeScheduledUpdateRestart,
   type ExportResult,
   type ExternalLinkBrowser,
@@ -77,6 +78,7 @@ import {
   type HostedSiteSummary,
   IDLE_RESTART_TARGETS,
   type IdleRestart,
+  type IncomingDeviceConnection,
   isAgentMemoryLimit,
   isAgentModel,
   isAgentProvider,
@@ -573,7 +575,35 @@ export function decodeRemoteSessionReusePreference(value: unknown): RemoteSessio
 export function decodeRemoteNetworkRouteState(value: unknown): RemoteNetworkRouteState {
   const state = decodeRecord(value, "remote network route");
   if (!isRemoteNetworkRoute(state.route)) throw new Error("Invalid remote network route.");
-  return { route: state.route, tailscaleConnected: requiredBoolean(state, "tailscaleConnected") };
+  const addresses = decodePreferredLanAddresses(state.preferredLanAddresses ?? []);
+  const connections = state.incomingConnections ?? [];
+  if (!Array.isArray(connections)) throw new Error("Invalid incoming connections.");
+  const incomingConnections = connections.map((item: unknown): IncomingDeviceConnection => {
+    const peer = decodeRecord(item, "incoming connection");
+    const { path, hostAddress, deviceAddress } = peer;
+    if (
+      (path !== "p2p" && path !== "relay") ||
+      (hostAddress !== null && !isString(hostAddress)) ||
+      (deviceAddress !== null && !isString(deviceAddress))
+    )
+      throw new Error("Invalid incoming connection.");
+    return {
+      id: requiredString(peer, "id"),
+      sessionId: requiredString(peer, "sessionId"),
+      path,
+      hostAddress,
+      deviceAddress,
+      preferred: requiredBoolean(peer, "preferred"),
+    };
+  });
+  if (!addresses) throw new Error("Invalid preferred LAN addresses.");
+  return {
+    route: state.route,
+    preferredLanAddresses: addresses,
+    incomingConnections,
+    preferredLanOnly: state.preferredLanOnly === undefined ? false : requiredBoolean(state, "preferredLanOnly"),
+    tailscaleConnected: requiredBoolean(state, "tailscaleConnected"),
+  };
 }
 
 export function decodeNotificationPreference(value: unknown): NotificationPreference {
