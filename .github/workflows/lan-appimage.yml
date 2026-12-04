@@ -262,12 +262,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb917205825da76410c181273ba90b1 # v8.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: verified-lan-appimage
           path: release-assets
 
-      - uses: actions/download-artifact@3e5f45b2cfb917205825da76410c181273ba90b1 # v8.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: verified-lan-macos-arm64
           path: release-assets
