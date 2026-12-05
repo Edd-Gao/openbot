@@ -319,6 +319,23 @@ function buildMoonlight(source: string): void {
     env: moonlightCargoEnvironment(),
     stdio: "inherit",
   });
+  if (platform === "linux" && process.env.OPENBOT_TEST_LAN_IP) {
+    execFileSync(
+      "cargo",
+      [
+        "test",
+        "--locked",
+        "--release",
+        "-p",
+        "streamer",
+        "strict_host_connects_on_the_listed_interface",
+        "--",
+        "--ignored",
+        "--nocapture",
+      ],
+      { cwd: source, env: moonlightCargoEnvironment(), stdio: "inherit" },
+    );
+  }
 }
 
 function moonlightCargoEnvironment(): NodeJS.ProcessEnv {

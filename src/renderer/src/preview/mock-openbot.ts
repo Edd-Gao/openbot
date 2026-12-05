@@ -1404,8 +1404,8 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
     chooseExternalLinkApp: async () => ({ name: "Orion", path: "/Applications/Orion.app" }),
     onExternalLinkFallback: () => () => undefined,
     getRemoteNetworkRoute: async () => clone(remoteNetworkRoute),
-    setRemoteNetworkRoute: async ({ route }) => {
-      remoteNetworkRoute = { ...remoteNetworkRoute, route };
+    setRemoteNetworkRoute: async (change) => {
+      remoteNetworkRoute = { ...remoteNetworkRoute, ...change };
       return clone(remoteNetworkRoute);
     },
     getAgentDefaults: async () => clone(agentDefaults),

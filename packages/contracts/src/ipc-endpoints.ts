@@ -611,7 +611,7 @@ import type {
   RemoteDesktopTestStatus,
 } from "./ipc-remote-desktop-setup";
 import type {
-  RemoteNetworkRoutePreference,
+  RemoteNetworkRouteChange,
   RemoteNetworkRouteState,
   RemoteSessionReusePreference,
 } from "./ipc-remote-sessions";
@@ -888,9 +888,7 @@ export const IPC_ENDPOINTS = {
       "app:set-remote-session-reuse",
     ),
     getRemoteNetworkRoute: request<undefined, RemoteNetworkRouteState>()("app:get-remote-network-route"),
-    setRemoteNetworkRoute: request<RemoteNetworkRoutePreference, RemoteNetworkRouteState>()(
-      "app:set-remote-network-route",
-    ),
+    setRemoteNetworkRoute: request<RemoteNetworkRouteChange, RemoteNetworkRouteState>()("app:set-remote-network-route"),
     getAppBehaviorPreference: request<undefined, AppBehaviorPreference>()("app:get-behavior-preference"),
     setAppBehaviorPreference: request<AppBehaviorPreferenceChange, AppBehaviorPreference>()(
       "app:set-behavior-preference",

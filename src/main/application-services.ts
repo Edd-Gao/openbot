@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -457,6 +458,7 @@ import { decodeVoid } from "./remote-host-decoding";
 import {
   createRemoteNetworkRoutePreferenceStore,
   type RemoteNetworkRoutePreferenceStore,
+  resolvePreferredLanAddresses,
 } from "./remote-network-route-preference-store";
 import { jitteredPollDelay, watchServerClaims } from "./remote-server-host-directory";
 import { RemoteServerManager } from "./remote-server-manager";
@@ -3846,6 +3848,8 @@ export async function createApplicationServices({
     teamWebRtcBridge,
     peerMemberChanged: browserEgress.peerMemberChanged,
     privateNetwork: () => remoteNetworkRoute.get().route === "private",
+    preferredLanAddresses: () => remoteNetworkRoute.get().preferredLanAddresses ?? [],
+    preferredLanOnly: () => remoteNetworkRoute.get().preferredLanOnly === true,
     registerRemoteHost: (input) => centralAuth.registerRemoteHost(input).pipe(toRemoteWorkflowError),
     handOverRemoteHostKey: (hostId, handover) =>
       centralAuth.handOverRemoteHostKey(hostId, handover).pipe(toRemoteWorkflowError),
@@ -3983,6 +3987,16 @@ export async function createApplicationServices({
       return display ? screen.dipToScreenPoint({ x: display.bounds.x, y: display.bounds.y }) : undefined;
     },
     writeRemoteDesktopClipboard: (text) => clipboard.writeText(text),
+    getRemoteDesktopLanPolicy: () => {
+      const { route, preferredLanAddresses = [], preferredLanOnly = false } = remoteNetworkRoute.get();
+      return preferredLanAddresses.length || preferredLanOnly
+        ? { addresses: preferredLanAddresses, only: preferredLanOnly, privateNetwork: route === "private" }
+        : null;
+    },
+    resolveRemoteDesktopLanPolicy: (policy) =>
+      resolvePreferredLanAddresses(policy.addresses).pipe(
+        Effect.map((addresses) => ({ ...policy, addresses: addresses.filter((address) => isIP(address) !== 0) })),
+      ),
     getRemoteDesktopIceServers: () =>
       Effect.try({
         try: () => {
