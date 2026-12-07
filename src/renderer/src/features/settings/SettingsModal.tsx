@@ -69,6 +69,7 @@ import { SettingsDynamicIslandTab } from "./SettingsDynamicIslandTab";
 import { SettingsGeneralTab } from "./SettingsGeneralTab";
 import { SettingsKeyboardTab } from "./SettingsKeyboardTab";
 import { SettingsNotificationsTab } from "./SettingsNotificationsTab";
+import { SettingsPreferredLanAddresses } from "./SettingsPreferredLanAddresses";
 import { SettingsVoiceTab } from "./SettingsVoiceTab";
 import { dynamicIslandSettingsShown, navItem, navItems, type SettingsTab, settingsTabShown } from "./settings-tabs";
 import { createSettingsVoiceStore } from "./settings-voice-store";
@@ -107,6 +108,7 @@ export interface SettingsModalProps {
   onRevokeMobileConnectedDevice?: (sessionId: string) => Promise<void>;
   onGetRemoteNetworkRoute?: () => Promise<RemoteNetworkRouteState>;
   onSetRemoteNetworkRoute?: (route: RemoteNetworkRoute) => Promise<RemoteNetworkRouteState>;
+  onSetPreferredLanAddresses?: (addresses: string[], only: boolean) => Promise<RemoteNetworkRouteState>;
   onListAccountSessions?: () => Promise<AccountSession[]>;
   onRevokeAccountSession?: (sessionId: string) => Promise<void>;
   onSignOut?: (() => Promise<void>) | undefined;
@@ -477,6 +479,20 @@ export function SettingsModal(props: SettingsModalProps) {
             installRequest={props.open ? props.mobileInstallRequest : null}
             onInstallRequestHandled={props.onMobileInstallRequestHandled}
           />
+          {/* These addresses name interfaces on this host. A joined server uses its own host settings. */}
+          <Show when={props.onGetRemoteNetworkRoute}>
+            {(load) => (
+              <Show when={props.onSetPreferredLanAddresses}>
+                {(save) => (
+                  <SettingsPreferredLanAddresses
+                    load={load()}
+                    save={save()}
+                    devices={mobileConnect.state.devices.devices}
+                  />
+                )}
+              </Show>
+            )}
+          </Show>
         </Tabs.Content>
 
         <Tabs.Content value="updates" class="settings-modal-tab-panel" data-tab="updates">

@@ -194,6 +194,14 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
         titleKey: "settings.mobileConnect.route.title",
         descriptionKey: "settings.mobileConnect.route.description",
       },
+      {
+        titleKey: "settings.mobileConnect.preferredLan.title",
+        descriptionKey: "settings.mobileConnect.preferredLan.description",
+      },
+      {
+        titleKey: "settings.mobileConnect.preferredLan.only.title",
+        descriptionKey: "settings.mobileConnect.preferredLan.only.description",
+      },
     ],
   },
   {
