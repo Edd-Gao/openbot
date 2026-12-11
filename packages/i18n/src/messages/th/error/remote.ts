@@ -17,6 +17,7 @@ export const messages = {
   "error.remote.sessionCapacity": "โฮสต์มีเซสชันที่ใช้งานอยู่สี่เซสชันแล้ว",
   "error.remote.linuxNeedsX11": "รีโมตเดสก์ท็อปบน Linux ต้องใช้เซสชัน X11 ไม่รองรับ Wayland",
   "error.remote.macosUpdateRequired": "รีโมตเดสก์ท็อปต้องใช้ macOS {version} ขึ้นไปบนโฮสต์ อัปเดต macOS บนโฮสต์ แล้วลองอีกครั้ง",
+  "error.remote.lanRuntimeMissing": "รีโมตเดสก์ท็อปต้องใช้รันไทม์รุ่นใหม่เพื่อใช้ที่อยู่ LAN ที่คุณตั้งไว้",
   "error.remote.runtimeMissing":
     "ไม่มีรันไทม์ Sunshine และ Moonlight Web หรือโฮสต์นี้ไม่รองรับ ติดตั้ง OpenBot รุ่นเต็มบน Mac, โฮสต์ Windows x64 หรือโฮสต์ Linux x64 แล้วรีสตาร์ต OpenBot",
   "error.remote.testActive": "มีการทดสอบรีโมตเดสก์ท็อปอยู่ ลองอีกครั้งเมื่อการทดสอบสิ้นสุด",
