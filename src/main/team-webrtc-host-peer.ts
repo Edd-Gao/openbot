@@ -292,6 +292,7 @@ export class TeamWebRtcHostPeer {
   #eventCharacters = 0;
   #peerCapabilities = new Set<string>();
   #peerId: string | null = null;
+  #authenticated = false;
   readonly #hostId: string;
   #localApiPort: number | null = null;
   #localSessionToken: string | null = null;
@@ -371,8 +372,13 @@ export class TeamWebRtcHostPeer {
   }).bind(this);
 
   #setPeerAuthenticated(peerId: string, authenticated: boolean): void {
+    this.#authenticated = authenticated;
     this.#files.setPeerAuthenticated(peerId, authenticated);
     this.#peerMemberChanged(peerId, authenticated ? this.#sessionMembershipId : null);
+  }
+
+  get activeSessionId(): string | null {
+    return this.#authenticated ? this.#localSessionId : null;
   }
 
   hasActiveTransfers(): boolean {

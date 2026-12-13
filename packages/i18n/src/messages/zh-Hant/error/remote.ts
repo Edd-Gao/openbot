@@ -19,6 +19,7 @@ export const messages = {
   "error.remote.linuxNeedsX11": "Linux 上的遠端桌面需要 X11 會話。不支援 Wayland。",
   "error.remote.macosUpdateRequired":
     "遠端桌面需要主機執行 macOS {version} 或更高版本。請在主機上更新 macOS，然後重試。",
+  "error.remote.lanRuntimeMissing": "遠端桌面需要更新元件才能使用你配置的內網地址。",
   "error.remote.runtimeMissing":
     "該主機缺少 Sunshine 和 Moonlight Web 執行環境，或不支援它。請在 Mac、Windows x64 主機或 Linux x64 主機上安裝完整的 OpenBot 發布版本，然後重新啟動 OpenBot。",
   "error.remote.testActive": "遠端桌面測試正在進行。請在它結束後重試。",
