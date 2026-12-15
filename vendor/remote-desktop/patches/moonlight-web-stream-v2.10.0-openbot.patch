@@ -143,7 +143,15 @@ index 3ea883c..9369889 100644
  [[package]]
  name = "semver"
  version = "1.0.27"
-@@ -3017,7 +3078,6 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+@@ -3000,6 +3061,7 @@ dependencies = [
+  "num",
+  "num-derive",
+  "num-traits",
++ "serde",
+  "serde_json",
+  "thiserror 2.0.18",
+  "tokio",
+@@ -3017,7 +3079,6 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
  [[package]]
  name = "stun"
  version = "0.17.1"
@@ -151,7 +159,7 @@ index 3ea883c..9369889 100644
  dependencies = [
   "base64",
   "crc",
-@@ -3380,7 +3440,6 @@ dependencies = [
+@@ -3380,7 +3441,6 @@ dependencies = [
  [[package]]
  name = "turn"
  version = "0.17.1"
@@ -159,7 +167,7 @@ index 3ea883c..9369889 100644
  dependencies = [
   "async-trait",
   "base64",
-@@ -3681,7 +3740,6 @@ dependencies = [
+@@ -3681,7 +3741,6 @@ dependencies = [
  [[package]]
  name = "webrtc"
  version = "0.17.1"
@@ -167,7 +175,7 @@ index 3ea883c..9369889 100644
  dependencies = [
   "arc-swap",
   "async-trait",
-@@ -3722,7 +3780,6 @@ dependencies = [
+@@ -3722,7 +3781,6 @@ dependencies = [
  [[package]]
  name = "webrtc-data"
  version = "0.17.1"
@@ -175,7 +183,7 @@ index 3ea883c..9369889 100644
  dependencies = [
   "bytes",
   "log",
-@@ -3736,7 +3793,6 @@ dependencies = [
+@@ -3736,7 +3794,6 @@ dependencies = [
  [[package]]
  name = "webrtc-ice"
  version = "0.17.1"
@@ -183,7 +191,7 @@ index 3ea883c..9369889 100644
  dependencies = [
   "arc-swap",
   "async-trait",
-@@ -3744,11 +3800,13 @@ dependencies = [
+@@ -3744,11 +3801,13 @@ dependencies = [
   "log",
   "portable-atomic",
   "rand",
@@ -197,7 +205,7 @@ index 3ea883c..9369889 100644
   "turn",
   "url",
   "uuid 1.22.0",
-@@ -3760,7 +3818,6 @@ dependencies = [
+@@ -3760,7 +3819,6 @@ dependencies = [
  [[package]]
  name = "webrtc-mdns"
  version = "0.17.1"
@@ -205,7 +213,7 @@ index 3ea883c..9369889 100644
  dependencies = [
   "log",
   "socket2 0.5.10",
-@@ -3772,7 +3829,6 @@ dependencies = [
+@@ -3772,7 +3830,6 @@ dependencies = [
  [[package]]
  name = "webrtc-media"
  version = "0.17.1"
@@ -213,7 +221,7 @@ index 3ea883c..9369889 100644
  dependencies = [
   "byteorder",
   "bytes",
-@@ -3784,7 +3840,6 @@ dependencies = [
+@@ -3784,7 +3841,6 @@ dependencies = [
  [[package]]
  name = "webrtc-sctp"
  version = "0.17.1"
@@ -221,7 +229,7 @@ index 3ea883c..9369889 100644
  dependencies = [
   "arc-swap",
   "async-trait",
-@@ -3801,7 +3856,6 @@ dependencies = [
+@@ -3801,7 +3857,6 @@ dependencies = [
  [[package]]
  name = "webrtc-srtp"
  version = "0.17.1"
@@ -229,7 +237,7 @@ index 3ea883c..9369889 100644
  dependencies = [
   "aead",
   "aes",
-@@ -3823,7 +3877,6 @@ dependencies = [
+@@ -3823,7 +3878,6 @@ dependencies = [
  [[package]]
  name = "webrtc-util"
  version = "0.17.1"
@@ -2837,8 +2845,106 @@ index 1ed31b9..cadcb36 100644
          }
      }
  }
+diff --git a/streamer/Cargo.toml b/streamer/Cargo.toml
+index ce21236..ad598ff 100644
+--- a/streamer/Cargo.toml
++++ b/streamer/Cargo.toml
+@@ -12,6 +12,7 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
+ webrtc = { workspace = true }
+ bytes = { workspace = true }
+ async-trait = { workspace = true }
++serde = { workspace = true }
+ serde_json = { workspace = true }
+ 
+ anyhow = { workspace = true }
+diff --git a/streamer/src/dynamic_ice_servers.rs b/streamer/src/dynamic_ice_servers.rs
+index 4e38340..03f7c5e 100644
+--- a/streamer/src/dynamic_ice_servers.rs
++++ b/streamer/src/dynamic_ice_servers.rs
+@@ -1,45 +1,44 @@
+ use common::{api_bindings::RtcIceServer, config::WebRtcConfig};
+-use log::error;
++use serde::Deserialize;
++use std::net::IpAddr;
+ use tokio::process::Command;
+-use tracing::debug;
+ 
+-pub async fn load_dynamic_ice_servers(config: &WebRtcConfig) -> Vec<RtcIceServer> {
+-    let Some(script_command) = config.ice_server_script.as_ref() else {
+-        debug!("No WebRTC ice server script found");
+-        return vec![];
+-    };
+-
+-    debug!(script = script_command, "Running WebRTC ice server script");
++#[derive(Clone, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub struct LanPolicy {
++    pub addresses: Vec<IpAddr>,
++    pub only: bool,
++    pub private_network: bool,
++}
+ 
+-    let mut script = Command::new(script_command);
++#[derive(Deserialize)]
++#[serde(untagged)]
++enum IceConfiguration {
++    Legacy(Vec<RtcIceServer>),
++    OpenBot {
++        #[serde(rename = "iceServers")]
++        ice_servers: Vec<RtcIceServer>,
++        #[serde(rename = "lanPolicy")]
++        lan_policy: LanPolicy,
++    },
++}
+ 
+-    let output = match script.output().await {
+-        Ok(value) => value,
+-        Err(err) => {
+-            error!("Failed to run WebRTC ice server script: {err}");
+-            return vec![];
+-        }
++pub async fn load_dynamic_ice_servers(
++    config: &WebRtcConfig,
++) -> anyhow::Result<(Vec<RtcIceServer>, Option<LanPolicy>)> {
++    let Some(script) = config.ice_server_script.as_ref() else {
++        return Ok((vec![], None));
+     };
+-
+-    if !matches!(output.status.code(), None | Some(0)) {
+-        error!(
+-            "WebRTC ice server script has a non zero exit code: {}",
+-            output.status
+-        );
+-
+-        if let Ok(error) = String::from_utf8(output.stdout) {
+-            error!("WebRTC ice server script error:\n{error}");
+-        }
+-        return vec![];
++    let output = Command::new(script).output().await?;
++    anyhow::ensure!(
++        output.status.success(),
++        "WebRTC ICE configuration unavailable"
++    );
++    match serde_json::from_slice(&output.stdout)? {
++        IceConfiguration::Legacy(servers) => Ok((servers, None)),
++        IceConfiguration::OpenBot {
++            ice_servers,
++            lan_policy,
++        } => Ok((ice_servers, Some(lan_policy))),
+     }
+-
+-    let json: Vec<RtcIceServer> = match serde_json::from_slice(&output.stdout) {
+-        Ok(value) => value,
+-        Err(err) => {
+-            error!("Failed to deserialize WebRTC ice server script output: {err}");
+-            return vec![];
+-        }
+-    };
+-
+-    json
+ }
 diff --git a/streamer/src/main.rs b/streamer/src/main.rs
-index 3e6ac5c..c92c1bb 100644
+index 3e6ac5c..61ec028 100644
 --- a/streamer/src/main.rs
 +++ b/streamer/src/main.rs
 @@ -62,7 +62,7 @@ use crate::{
@@ -2850,7 +2956,88 @@ index 3e6ac5c..c92c1bb 100644
          webrtc::{self},
      },
      video::StreamVideoDecoder,
-@@ -655,17 +655,9 @@ impl StreamConnection {
+@@ -81,6 +81,10 @@ mod video;
+ 
+ #[tokio::main]
+ async fn main() {
++    if std::env::args().nth(1).as_deref() == Some("--openbot-lan-policy-version") {
++        println!("1");
++        return;
++    }
+     let default_panic = panic::take_hook();
+     panic::set_hook(Box::new(move |info| {
+         default_panic(info);
+@@ -202,11 +206,24 @@ async fn main() {
+     let moonlight = MoonlightInstance::global().expect("failed to find moonlight");
+ 
+     // Load dynamic ice servers and append them to the current ice servers
+-    let dynamic_ice_servers = load_dynamic_ice_servers(&config.webrtc).await;
+-    config
+-        .webrtc
+-        .ice_servers
+-        .extend_from_slice(&dynamic_ice_servers);
++    let (dynamic_ice_servers, lan_policy) = match load_dynamic_ice_servers(&config.webrtc).await {
++        Ok(config) => config,
++        Err(err) => {
++            error!("WebRTC ICE policy could not be loaded: {err}");
++            return;
++        }
++    };
++    if lan_policy
++        .as_ref()
++        .is_some_and(|policy| policy.only || policy.private_network)
++    {
++        config.webrtc.ice_servers.clear();
++    } else {
++        config
++            .webrtc
++            .ice_servers
++            .extend_from_slice(&dynamic_ice_servers);
++    }
+ 
+     // -- Create and Configure Peer
+     let ice_servers = config.webrtc.ice_servers.clone();
+@@ -217,6 +234,7 @@ async fn main() {
+         ipc_sender.clone(),
+         ipc_receiver,
+         config,
++        lan_policy,
+         video_frame_queue_size,
+         audio_sample_queue_size,
+         permissions,
+@@ -256,6 +274,7 @@ struct StreamConnection {
+     pub runtime: Handle,
+     pub moonlight: MoonlightInstance,
+     pub config: StreamerConfig,
++    lan_policy: Option<dynamic_ice_servers::LanPolicy>,
+     pub info: StreamInfo,
+     pub ipc_sender: IpcSender<StreamerIpcMessage>,
+     pub permissions: StreamPermissions,
+@@ -280,6 +299,7 @@ impl StreamConnection {
+         ipc_sender: IpcSender<StreamerIpcMessage>,
+         mut ipc_receiver: IpcReceiver<ServerIpcMessage>,
+         config: StreamerConfig,
++        lan_policy: Option<dynamic_ice_servers::LanPolicy>,
+         video_frame_queue_size: usize,
+         audio_sample_queue_size: usize,
+         permissions: StreamPermissions,
+@@ -288,6 +308,7 @@ impl StreamConnection {
+             runtime: Handle::current(),
+             moonlight,
+             config,
++            lan_policy,
+             info,
+             ipc_sender,
+             permissions,
+@@ -642,6 +663,7 @@ impl StreamConnection {
+ 
+                         let (sender, events) = match webrtc::new(
+                             &self.config.webrtc,
++                            self.lan_policy.as_ref(),
+                             self.video_frame_queue_size,
+                             self.audio_sample_queue_size,
+                         )
+@@ -655,17 +677,9 @@ impl StreamConnection {
                          };
                          self.set_transport(Box::new(sender), Box::new(events)).await;
                      }
@@ -2884,10 +3071,30 @@ index 3142b8b..03009c8 100644
  
  /// Look at TransportChannelId
 diff --git a/streamer/src/transport/webrtc/mod.rs b/streamer/src/transport/webrtc/mod.rs
-index 401bc7a..0873e73 100644
+index 401bc7a..076eb10 100644
 --- a/streamer/src/transport/webrtc/mod.rs
 +++ b/streamer/src/transport/webrtc/mod.rs
-@@ -61,14 +61,12 @@ use crate::{
+@@ -1,5 +1,6 @@
+ use std::{
+     future::ready,
++    net::IpAddr,
+     pin::Pin,
+     sync::{Arc, Weak},
+     time::{Duration, Instant},
+@@ -41,6 +42,7 @@ use webrtc::{
+     ice::udp_network::{EphemeralUDP, UDPNetwork},
+     ice_transport::{
+         ice_candidate::{RTCIceCandidate, RTCIceCandidateInit},
++        ice_candidate_type::RTCIceCandidateType,
+         ice_connection_state::RTCIceConnectionState,
+     },
+     interceptor::registry::Registry,
+@@ -57,49 +59,79 @@ use crate::{
+     convert::{
+         from_webrtc_sdp, into_webrtc_ice, into_webrtc_ice_candidate, into_webrtc_network_type,
+     },
++    dynamic_ice_servers::LanPolicy,
+     transport::{
          InboundPacket, OutboundPacket, TransportChannel, TransportError, TransportEvent,
          TransportEvents, TransportSender,
          webrtc::{
@@ -2902,7 +3109,33 @@ index 401bc7a..0873e73 100644
  mod sender;
  mod video;
  
-@@ -79,7 +77,6 @@ struct WebRtcInner {
++const PREFERRED_WINDOW: Duration = Duration::from_secs(2);
++const MAX_HELD_CANDIDATES: usize = 128;
++
++#[derive(Default)]
++struct LanAttempt {
++    released: bool,
++    connected: bool,
++    local: Vec<RTCIceCandidateInit>,
++    remote: Vec<RTCIceCandidateInit>,
++}
++
++fn private_address(ip: &IpAddr) -> bool {
++    match ip {
++        IpAddr::V4(ip) => {
++            let [first, second, ..] = ip.octets();
++            ip.is_private() || (first == 100 && (64..=127).contains(&second))
++        }
++        IpAddr::V6(ip) => ip.is_unique_local(),
++    }
++}
++
+ struct WebRtcInner {
+     peer: Arc<RTCPeerConnection>,
++    lan_policy: Option<LanPolicy>,
++    lan_attempt: Option<Mutex<LanAttempt>>,
+     event_sender: Sender<TransportEvent>,
+     general_channel: Arc<RTCDataChannel>,
      stats_channel: Arc<RTCDataChannel>,
      input_channels: Mutex<Vec<Arc<RTCDataChannel>>>,
      video: Mutex<WebRtcVideo>,
@@ -2910,16 +3143,39 @@ index 401bc7a..0873e73 100644
      // Timeout / Terminate
      pub timeout_terminate_request: Mutex<Option<Instant>>,
  }
-@@ -87,7 +84,7 @@ struct WebRtcInner {
+ 
  pub async fn new(
      config: &WebRtcConfig,
++    lan_policy: Option<&LanPolicy>,
      video_frame_queue_size: usize,
 -    audio_sample_queue_size: usize,
 +    _audio_sample_queue_size: usize,
  ) -> Result<(WebRTCTransportSender, WebRTCTransportEvents), anyhow::Error> {
      // -- Configure WebRTC
++    let allow_ice_servers = !lan_policy.is_some_and(|policy| policy.only || policy.private_network);
      let rtc_config = RTCConfiguration {
-@@ -131,7 +128,6 @@ pub async fn new(
+         ice_servers: config
+             .ice_servers
+-            .clone()
+-            .into_iter()
++            .iter()
++            .filter(|_| allow_ice_servers)
++            .cloned()
+             .map(into_webrtc_ice)
+             .collect(),
+         ..Default::default()
+     };
+     let mut api_settings = SettingEngine::default();
++    if let Some(policy) = lan_policy.filter(|policy| policy.only || policy.private_network) {
++        let policy = policy.clone();
++        api_settings.set_ip_filter(Box::new(move |ip| {
++            private_address(&ip) && (!policy.only || policy.addresses.contains(&ip))
++        }));
++    }
+ 
+     if let Some(PortRange { min, max }) = config.port_range {
+         match EphemeralUDP::new(min, max) {
+@@ -131,7 +163,6 @@ pub async fn new(
      // -- Register media codecs
      // TODO: register them based on the sdp
      let mut api_media = MediaEngine::default();
@@ -2927,7 +3183,16 @@ index 401bc7a..0873e73 100644
      register_video_codecs(&mut api_media).expect("failed to register video codecs");
      register_header_extensions(&mut api_media).expect("failed to register header extensions");
  
-@@ -163,14 +159,9 @@ pub async fn new(
+@@ -158,19 +189,18 @@ pub async fn new(
+     let runtime = Handle::current();
+     let this_owned = Arc::new(WebRtcInner {
+         peer: peer.clone(),
++        lan_policy: lan_policy.cloned(),
++        lan_attempt: lan_policy
++            .filter(|policy| !policy.only && !policy.addresses.is_empty())
++            .map(|_| Mutex::new(LanAttempt::default())),
+         event_sender,
+         general_channel: general_channel.clone(),
          stats_channel,
          input_channels: Default::default(),
          video: Mutex::new(WebRtcVideo::new(
@@ -2943,7 +3208,243 @@ index 401bc7a..0873e73 100644
          )),
          timeout_terminate_request: Mutex::new(None),
      });
-@@ -619,15 +610,11 @@ impl TransportSender for WebRTCTransportSender {
+@@ -324,7 +354,96 @@ fn create_channel_message_handler(
+ 
+ impl WebRtcInner {
+     // -- Handle Connection State
+-    async fn on_ice_connection_state_change(self: &Arc<Self>, _state: RTCIceConnectionState) {}
++    async fn on_ice_connection_state_change(self: &Arc<Self>, state: RTCIceConnectionState) {
++        if !matches!(
++            state,
++            RTCIceConnectionState::Connected | RTCIceConnectionState::Completed
++        ) {
++            return;
++        }
++        let dtls = self.peer.sctp().transport();
++        let Some(pair) = dtls.ice_transport().get_selected_candidate_pair().await else {
++            return;
++        };
++        let preferred = self.is_preferred(&pair.local);
++        if self.lan_only() && (!preferred || pair.remote.typ == RTCIceCandidateType::Relay) {
++            warn!(
++                "OpenBot remote desktop rejected an ICE route outside the configured LAN addresses"
++            );
++            self.request_terminate().await;
++            return;
++        }
++        if let Some(attempt) = &self.lan_attempt {
++            let mut attempt = attempt.lock().await;
++            if preferred && !attempt.released {
++                attempt.connected = true;
++                attempt.local.clear();
++                attempt.remote.clear();
++            }
++        }
++        tracing::info!(host_address = %pair.local.address, local_candidate = ?pair.local.typ,
++            remote_candidate = ?pair.remote.typ, preferred, "OpenBot remote desktop selected an ICE route");
++    }
++
++    fn lan_only(&self) -> bool {
++        self.lan_policy.as_ref().is_some_and(|policy| policy.only)
++    }
++
++    fn is_preferred(&self, candidate: &RTCIceCandidate) -> bool {
++        candidate.typ == RTCIceCandidateType::Host
++            && candidate.address.parse::<IpAddr>().is_ok_and(|ip| {
++                private_address(&ip)
++                    && self
++                        .lan_policy
++                        .as_ref()
++                        .is_some_and(|policy| policy.addresses.contains(&ip))
++            })
++    }
++
++    async fn release_lan_candidates(&self) {
++        let Some(attempt) = &self.lan_attempt else {
++            return;
++        };
++        let (local, remote) = {
++            let mut attempt = attempt.lock().await;
++            if attempt.released || attempt.connected {
++                return;
++            }
++            attempt.released = true;
++            (
++                std::mem::take(&mut attempt.local),
++                std::mem::take(&mut attempt.remote),
++            )
++        };
++        for candidate in local {
++            self.send_ice_candidate(candidate).await;
++        }
++        for candidate in remote {
++            self.add_ice_candidate(candidate).await;
++        }
++    }
++
++    async fn add_ice_candidate(&self, candidate: RTCIceCandidateInit) {
++        if let Err(err) = self.peer.add_ice_candidate(candidate).await {
++            warn!("[Signaling]: failed to add ice candidate: {err:?}");
++        }
++    }
++
++    async fn receive_ice_candidate(&self, candidate: RTCIceCandidateInit) {
++        if self.lan_only() {
++            return;
++        }
++        if let Some(attempt) = &self.lan_attempt {
++            let mut attempt = attempt.lock().await;
++            if !attempt.released {
++                if !attempt.connected && attempt.remote.len() < MAX_HELD_CANDIDATES {
++                    attempt.remote.push(candidate);
++                }
++                return;
++            }
++        }
++        self.add_ice_candidate(candidate).await;
++    }
+     async fn on_peer_connection_state_change(self: Arc<Self>, state: RTCPeerConnectionState) {
+         #[allow(clippy::collapsible_if)]
+         if matches!(state, RTCPeerConnectionState::Closed) {
+@@ -343,7 +462,7 @@ impl WebRtcInner {
+     }
+ 
+     // -- Handle Signaling
+-    async fn send_offer(&self) -> bool {
++    async fn send_offer(self: &Arc<Self>) -> bool {
+         let local_description = match self.peer.create_offer(None).await {
+             Err(err) => {
+                 error!("[Signaling]: failed to create offer: {err:?}");
+@@ -361,11 +480,6 @@ impl WebRtcInner {
+             return false;
+         }
+ 
+-        debug!(
+-            "[Signaling] Sending Local Description as Offer: {:?}",
+-            local_description.sdp
+-        );
+-
+         if let Err(err) = self
+             .event_sender
+             .send(TransportEvent::SendIpc(StreamerIpcMessage::WebSocket(
+@@ -381,6 +495,15 @@ impl WebRtcInner {
+             warn!("Failed to send local description (offer) via web socket from peer: {err:?}");
+         };
+ 
++        if self.lan_attempt.is_some() {
++            let weak = Arc::downgrade(self);
++            spawn(async move {
++                sleep(PREFERRED_WINDOW).await;
++                if let Some(inner) = weak.upgrade() {
++                    inner.release_lan_candidates().await;
++                }
++            });
++        }
+         true
+     }
+ 
+@@ -410,8 +533,30 @@ impl WebRtcInner {
+                     error!("Failed to send start stream: {err}");
+                 }
+             }
+-            StreamClientMessage::WebRtc(StreamSignalingMessage::Description(description)) => {
+-                debug!("[Signaling] Received Remote Description: {:?}", description);
++            StreamClientMessage::WebRtc(StreamSignalingMessage::Description(mut description)) => {
++                let mut embedded = Vec::new();
++                if self.lan_attempt.is_some() || self.lan_only() {
++                    let mut mline: Option<u16> = None;
++                    let mut allowed = Vec::new();
++                    for line in description.sdp.lines() {
++                        if line.starts_with("m=") {
++                            mline = Some(mline.map_or(0, |n| n.saturating_add(1)));
++                        }
++                        if let Some(candidate) = line.strip_prefix("a=candidate:") {
++                            if embedded.len() < MAX_HELD_CANDIDATES {
++                                embedded.push(RTCIceCandidateInit {
++                                    candidate: format!("candidate:{candidate}"),
++                                    sdp_mid: None,
++                                    sdp_mline_index: mline,
++                                    username_fragment: None,
++                                });
++                            }
++                        } else if line != "a=end-of-candidates" {
++                            allowed.push(line);
++                        }
++                    }
++                    description.sdp = allowed.join("\r\n") + "\r\n";
++                }
+ 
+                 let description = match &description.ty {
+                     RtcSdpType::Offer => RTCSessionDescription::offer(description.sdp),
+@@ -441,23 +586,20 @@ impl WebRtcInner {
+                 }
+                 if let Err(err) = self.peer.set_remote_description(description).await {
+                     error!("[Signaling]: failed to set remote description: {err:?}");
++                } else {
++                    for candidate in embedded {
++                        self.receive_ice_candidate(candidate).await;
++                    }
+                 }
+             }
+-            StreamClientMessage::WebRtc(StreamSignalingMessage::AddIceCandidate(description)) => {
+-                debug!("[Signaling] Received Ice Candidate");
+-
+-                if let Err(err) = self
+-                    .peer
+-                    .add_ice_candidate(RTCIceCandidateInit {
+-                        candidate: description.candidate,
+-                        sdp_mid: description.sdp_mid,
+-                        sdp_mline_index: description.sdp_mline_index,
+-                        username_fragment: description.username_fragment,
+-                    })
+-                    .await
+-                {
+-                    warn!("[Signaling]: failed to add ice candidate: {err:?}");
+-                }
++            StreamClientMessage::WebRtc(StreamSignalingMessage::AddIceCandidate(candidate)) => {
++                self.receive_ice_candidate(RTCIceCandidateInit {
++                    candidate: candidate.candidate,
++                    sdp_mid: candidate.sdp_mid,
++                    sdp_mline_index: candidate.sdp_mline_index,
++                    username_fragment: candidate.username_fragment,
++                })
++                .await;
+             }
+             _ => {}
+         }
+@@ -468,15 +610,26 @@ impl WebRtcInner {
+             return;
+         };
+ 
++        let preferred = self.is_preferred(&candidate);
++        if self.lan_only() && !preferred {
++            return;
++        }
+         let Ok(candidate_json) = candidate.to_json() else {
+             return;
+         };
++        if let Some(attempt) = &self.lan_attempt {
++            let mut attempt = attempt.lock().await;
++            if !attempt.released && !preferred {
++                if !attempt.connected && attempt.local.len() < MAX_HELD_CANDIDATES {
++                    attempt.local.push(candidate_json);
++                }
++                return;
++            }
++        }
++        self.send_ice_candidate(candidate_json).await;
++    }
+ 
+-        debug!(
+-            "[Signaling] Sending Ice Candidate: {}",
+-            candidate_json.candidate
+-        );
+-
++    async fn send_ice_candidate(&self, candidate_json: RTCIceCandidateInit) {
+         let message =
+             StreamServerMessage::WebRtc(StreamSignalingMessage::AddIceCandidate(RtcIceCandidate {
+                 candidate: candidate_json.candidate,
+@@ -619,15 +772,11 @@ impl TransportSender for WebRTCTransportSender {
          audio_config: AudioConfig,
          stream_config: OpusMultistreamConfig,
      ) -> i32 {
@@ -2962,6 +3463,83 @@ index 401bc7a..0873e73 100644
          Ok(())
      }
  
+@@ -687,3 +836,76 @@ impl TransportSender for WebRTCTransportSender {
+         Ok(())
+     }
+ }
++
++#[cfg(test)]
++mod lan_policy_smoke {
++    use super::*;
++
++    // This fixture uses the network interface of the test host. It needs no screen capture or TURN.
++    #[tokio::test]
++    #[ignore = "requires an active private IPv4 interface"]
++    async fn strict_host_connects_on_the_listed_interface() {
++        let ip = std::env::var("OPENBOT_TEST_LAN_IP")
++            .expect("set OPENBOT_TEST_LAN_IP to an address assigned to the test host")
++            .parse::<IpAddr>()
++            .unwrap();
++        assert!(private_address(&ip), "the test needs a private interface");
++        let policy = LanPolicy {
++            addresses: vec![ip],
++            only: true,
++            private_network: true,
++        };
++        let (host, _events) = new(&WebRtcConfig::default(), Some(&policy), 4, 4)
++            .await
++            .unwrap();
++        let mut gathering = host.inner.peer.gathering_complete_promise().await;
++        assert!(host.inner.send_offer().await);
++        tokio::time::timeout(Duration::from_secs(5), gathering.recv())
++            .await
++            .expect("the strict host did not finish gathering its local candidates");
++        let offer = host.inner.peer.local_description().await.unwrap();
++        let candidates: Vec<_> = offer
++            .sdp
++            .lines()
++            .filter(|line| line.starts_with("a=candidate:"))
++            .collect();
++        assert!(!candidates.is_empty());
++        assert!(
++            candidates
++                .iter()
++                .all(|line| line.split_ascii_whitespace().nth(4) == Some(ip.to_string().as_str()))
++        );
++
++        let client = APIBuilder::new()
++            .build()
++            .new_peer_connection(RTCConfiguration::default())
++            .await
++            .unwrap();
++        client.set_remote_description(offer).await.unwrap();
++        let answer = client.create_answer(None).await.unwrap();
++        client.set_local_description(answer.clone()).await.unwrap();
++        host.inner
++            .on_ws_message(StreamClientMessage::WebRtc(
++                StreamSignalingMessage::Description(RtcSessionDescription {
++                    ty: RtcSdpType::Answer,
++                    sdp: answer.sdp,
++                }),
++            ))
++            .await;
++        tokio::time::timeout(Duration::from_secs(6), async {
++            loop {
++                let dtls = host.inner.peer.sctp().transport();
++                if let Some(pair) = dtls.ice_transport().get_selected_candidate_pair().await {
++                    assert_eq!(pair.local.address, ip.to_string());
++                    assert_eq!(pair.local.typ, RTCIceCandidateType::Host);
++                    break;
++                }
++                sleep(Duration::from_millis(30)).await;
++            }
++        })
++        .await
++        .expect("the strict streamer could not nominate an approved direct path");
++        client.close().await.unwrap();
++        host.close().await.unwrap();
++    }
++}
 diff --git a/web/stream.html b/web/stream.html
 index 0cbbad6..b4fff64 100644
 --- a/web/stream.html

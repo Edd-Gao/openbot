@@ -71,6 +71,7 @@ import { SettingsDynamicIslandTab } from "./SettingsDynamicIslandTab";
 import { SettingsGeneralTab } from "./SettingsGeneralTab";
 import { SettingsKeyboardTab } from "./SettingsKeyboardTab";
 import { SettingsNotificationsTab } from "./SettingsNotificationsTab";
+import { SettingsPreferredLanAddresses } from "./SettingsPreferredLanAddresses";
 import { SettingsVoiceTab } from "./SettingsVoiceTab";
 import { dynamicIslandSettingsShown, navItem, navItems, type SettingsTab, settingsTabShown } from "./settings-tabs";
 import { createSettingsVoiceStore } from "./settings-voice-store";
@@ -110,6 +111,7 @@ export interface SettingsModalProps {
   onRevokeMobileConnectedDevice?: (sessionId: string) => Promise<void>;
   onGetRemoteNetworkRoute?: () => Promise<RemoteNetworkRouteState>;
   onSetRemoteNetworkRoute?: (route: RemoteNetworkRoute) => Promise<RemoteNetworkRouteState>;
+  onSetPreferredLanAddresses?: (addresses: string[], only: boolean) => Promise<RemoteNetworkRouteState>;
   onListAccountSessions?: () => Promise<AccountSession[]>;
   onRevokeAccountSession?: (sessionId: string) => Promise<void>;
   accountDeletion?: AccountDeletionCalls | undefined;
@@ -490,19 +492,35 @@ export function SettingsModal(props: SettingsModalProps) {
             {(_key) => {
               const mobileConnect = createSettingsMobileConnectStore(props, () => activeTab() === "mobile-connect");
               return (
-                <SettingsMobileConnectTab
-                  store={mobileConnect}
-                  pairingDescription={pairingDescription()}
-                  canCreateTicket={canPairPhone() && Boolean(props.onCreateMobileConnect)}
-                  canCancelTicket={Boolean(props.onCancelMobileConnect)}
-                  canManageLink={
-                    canPairPhone() && Boolean(props.onCreateMobileConnectLink && props.onRevokeMobileConnectLink)
-                  }
-                  canRevokeDevice={Boolean(props.onRevokeMobileConnectedDevice)}
-                  canSetRoute={Boolean(props.onSetRemoteNetworkRoute)}
-                  installRequest={props.open ? props.mobileInstallRequest : null}
-                  onInstallRequestHandled={props.onMobileInstallRequestHandled}
-                />
+                <>
+                  <SettingsMobileConnectTab
+                    store={mobileConnect}
+                    pairingDescription={pairingDescription()}
+                    canCreateTicket={canPairPhone() && Boolean(props.onCreateMobileConnect)}
+                    canCancelTicket={Boolean(props.onCancelMobileConnect)}
+                    canManageLink={
+                      canPairPhone() && Boolean(props.onCreateMobileConnectLink && props.onRevokeMobileConnectLink)
+                    }
+                    canRevokeDevice={Boolean(props.onRevokeMobileConnectedDevice)}
+                    canSetRoute={Boolean(props.onSetRemoteNetworkRoute)}
+                    installRequest={props.open ? props.mobileInstallRequest : null}
+                    onInstallRequestHandled={props.onMobileInstallRequestHandled}
+                  />
+                  {/* These addresses name interfaces on this host. A joined server uses its own host settings. */}
+                  <Show when={props.onGetRemoteNetworkRoute}>
+                    {(load) => (
+                      <Show when={props.onSetPreferredLanAddresses}>
+                        {(save) => (
+                          <SettingsPreferredLanAddresses
+                            load={load()}
+                            save={save()}
+                            devices={mobileConnect.state.devices.devices}
+                          />
+                        )}
+                      </Show>
+                    )}
+                  </Show>
+                </>
               );
             }}
           </Show>

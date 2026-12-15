@@ -109,6 +109,7 @@ import {
 import { RemoteWorkflowError, remoteDecode } from "./remote-service-effects";
 import { memberAuditChanges, memberAuditName, type ServerAuditStore } from "./server-audit-store";
 import { OWNER_PIN_KEY, type SidebarPinStore } from "./sidebar-pin-store";
+import type { RemoteDesktopLanPolicy } from "./sunshine-moonlight-runtime";
 import type {
   TeamApiAgentNotificationLevels,
   TeamApiNotificationRules,
@@ -238,6 +239,8 @@ interface HostServiceOptions {
   remoteDesktopScreenLocked?: () => boolean;
   wakeRemoteDesktopScreen?: () => void;
   getRemoteDesktopIceServers?: () => Effect.Effect<RemoteDesktopIceServer[], RemoteWorkflowError>;
+  getRemoteDesktopLanPolicy?: () => RemoteDesktopLanPolicy | null;
+  resolveRemoteDesktopLanPolicy?: (policy: RemoteDesktopLanPolicy) => Effect.Effect<RemoteDesktopLanPolicy>;
   writeRemoteDesktopClipboard?: (text: string) => void;
   remoteControlPolicy?: RemoteControlPolicyStore;
   askRemoteControl?: (memberName: string) => Effect.Effect<boolean, RemoteWorkflowError>;
@@ -249,6 +252,8 @@ interface HostServiceOptions {
   preferredSignalHome?: () => string | null;
   signalHomeAnswers?: (home: string) => Effect.Effect<boolean>;
   signalUrlAnswers?: (signalUrl: string) => Effect.Effect<boolean>;
+  preferredLanAddresses?: () => readonly string[];
+  preferredLanOnly?: () => boolean;
   registerRemoteHost?: (input: {
     hostId: string;
     name: string;
@@ -392,6 +397,8 @@ export class HostService extends EventEmitter<HostEvents> {
       getIceServers:
         options.getRemoteDesktopIceServers ??
         (() => Effect.fail(new RemoteWorkflowError({ cause: new Error(sourceText("error.host.iceServersMissing")) }))),
+      ...(options.getRemoteDesktopLanPolicy ? { getLanPolicy: options.getRemoteDesktopLanPolicy } : {}),
+      ...(options.resolveRemoteDesktopLanPolicy ? { resolveLanPolicy: options.resolveRemoteDesktopLanPolicy } : {}),
       ...(options.createRemoteDesktopRuntime ? { createRuntime: options.createRemoteDesktopRuntime } : {}),
       ...(options.writeRemoteDesktopClipboard ? { writeClipboard: options.writeRemoteDesktopClipboard } : {}),
       ...(logDirectory
@@ -679,11 +686,14 @@ export class HostService extends EventEmitter<HostEvents> {
           ...(options.preferredSignalHome ? { preferredSignalHome: options.preferredSignalHome } : {}),
           ...(options.signalHomeAnswers ? { signalHomeAnswers: options.signalHomeAnswers } : {}),
           ...(options.signalUrlAnswers ? { signalUrlAnswers: options.signalUrlAnswers } : {}),
+          ...(options.preferredLanAddresses ? { preferredLanAddresses: options.preferredLanAddresses } : {}),
+          ...(options.preferredLanOnly ? { preferredLanOnly: options.preferredLanOnly } : {}),
         })
       : null;
   }
 
   readonly applyNetworkRoute = Effect.fn("HostService.applyNetworkRoute")(function* (this: HostService) {
+    yield* this.#remoteScreen.closeAllSessions();
     if (this.#webrtcGateway) yield* this.#webrtcGateway.applyNetworkRoute();
   }).bind(this);
 
@@ -699,6 +709,10 @@ export class HostService extends EventEmitter<HostEvents> {
 
   watchTeamApi(): WatchRelayTeamApi {
     return this.#api.watchTeamApi();
+  }
+
+  getIncomingConnections() {
+    return this.#webrtcGateway?.getIncomingConnections() ?? [];
   }
 
   getStatus(): HostStatus {
