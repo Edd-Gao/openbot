@@ -1256,6 +1256,12 @@ function AppSettings(props: AccountProps) {
         onRevokeMobileConnectedDevice={auth.revokeMobileConnectedDevice}
         onGetRemoteNetworkRoute={() => settingsPort().getRemoteNetworkRoute()}
         onSetRemoteNetworkRoute={(route) => settingsPort().setRemoteNetworkRoute({ route })}
+        onSetPreferredLanAddresses={
+          platform.landingPreview
+            ? undefined
+            : (preferredLanAddresses, preferredLanOnly) =>
+                settingsPort().setRemoteNetworkRoute({ preferredLanAddresses, preferredLanOnly })
+        }
         onListAccountSessions={auth.listAccountSessions}
         onRevokeAccountSession={auth.revokeAccountSession}
         accountDeletion={platform.landingPreview ? undefined : accountDeletion}
