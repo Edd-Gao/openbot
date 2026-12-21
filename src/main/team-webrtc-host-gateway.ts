@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+import type { IncomingDeviceConnection } from "@openbot/contracts/ipc";
 import {
   SIGNAL_GO_AWAY_WITHIN_MS_LIMIT,
   SIGNAL_NO_READY_CLOSE_CODE,
@@ -5,9 +7,10 @@ import {
 import { ticketNamesSignalHome, ticketSignalHome } from "@openbot/contracts/signal-protocol/ticket";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger } from "@openbot/logging";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime, Scope } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime, Scope, Semaphore } from "effect";
+import { resolvePreferredLanAddresses } from "./remote-network-route-preference-store";
 import { RemoteWorkflowError } from "./remote-service-effects";
-import type { TeamWebRtcBridge } from "./team-webrtc-bridge";
+import type { IncomingWebRtcRoute, TeamWebRtcBridge } from "./team-webrtc-bridge";
 import { type IncomingConnection, TeamWebRtcHostPeer, type TeamWebRtcHostPeerOptions } from "./team-webrtc-host-peer";
 
 interface TeamWebRtcHostGatewayOptions extends TeamWebRtcHostPeerOptions {
@@ -23,6 +26,8 @@ interface TeamWebRtcHostGatewayOptions extends TeamWebRtcHostPeerOptions {
   signalHomeAnswers?: (home: string) => Effect.Effect<boolean>;
   signalUrlAnswers?: (signalUrl: string) => Effect.Effect<boolean>;
   signalHealthCheckMs?: number;
+  preferredLanAddresses?: () => readonly string[];
+  preferredLanOnly?: () => boolean;
 }
 
 const logger = createOpenBotLogger("team-webrtc-host");
@@ -35,10 +40,105 @@ const SIGNAL_HOME_FOLLOW_DELAY_MS = 1_000;
 const SIGNAL_HEALTH_CHECK_MS = 60_000;
 const SIGNAL_HEALTH_FAILURE_LIMIT = 3;
 
+interface HostNetworkPolicy {
+  privateNetwork: boolean;
+  preferredLanAddresses: string[];
+  preferredLanOnly: boolean;
+}
+
+export function hostNetworkCommands(
+  bridge: Pick<TeamWebRtcBridge, "connect" | "disconnectHost" | "setPrivateNetwork" | "stop">,
+  privateNetwork: () => boolean,
+  preferredLanAddresses: () => readonly string[],
+  preferredLanOnly: () => boolean,
+) {
+  const changes = Semaphore.makeUnsafe(1);
+  let stateUnknown = false;
+  let registeredHost: { peerId: string; policy: HostNetworkPolicy } | null = null;
+  const resolvePolicy = Effect.fn("HostSignal.resolvePolicy")(function* () {
+    while (true) {
+      const addresses = [...preferredLanAddresses()];
+      const only = preferredLanOnly();
+      const restricted = privateNetwork();
+      const resolved = yield* resolvePreferredLanAddresses(addresses);
+      const current = preferredLanAddresses();
+      if (
+        only === preferredLanOnly() &&
+        restricted === privateNetwork() &&
+        current.length === addresses.length &&
+        addresses.every((value, index) => value === current[index])
+      ) {
+        return { privateNetwork: restricted, preferredLanAddresses: resolved, preferredLanOnly: only };
+      }
+    }
+  });
+  const setPolicy = (peerId: string, policy: HostNetworkPolicy) =>
+    bridge.setPrivateNetwork(peerId, policy.privateNetwork, policy.preferredLanAddresses, policy.preferredLanOnly);
+  const disable = Effect.fn("HostSignal.disable")(function* () {
+    yield* bridge.stop("immediate");
+    registeredHost = null;
+    stateUnknown = false;
+  });
+  const recover = Effect.fn("HostSignal.recover")(function* (peerId: string, previous: HostNetworkPolicy | null) {
+    const result = yield* Effect.exit(previous ? setPolicy(peerId, previous) : bridge.disconnectHost(peerId));
+    if (Exit.isFailure(result)) return yield* disable();
+    registeredHost = previous ? { peerId, policy: previous } : null;
+    stateUnknown = false;
+  });
+  const dispatch = (
+    peerId: string,
+    policy: HostNetworkPolicy,
+    command: Effect.Effect<void, RemoteWorkflowError>,
+    previous: HostNetworkPolicy | null,
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        stateUnknown = true;
+        const result = yield* Effect.exit(restore(command));
+        if (Exit.isFailure(result)) {
+          yield* recover(peerId, previous);
+          return yield* Effect.failCause(result.cause);
+        }
+        registeredHost = { peerId, policy };
+        stateUnknown = false;
+      }),
+    );
+  return {
+    disconnect: (peerId: string) =>
+      changes.withPermit(
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            if (!stateUnknown && registeredHost?.peerId !== peerId) return;
+            stateUnknown = true;
+            yield* recover(peerId, null);
+          }),
+        ),
+      ),
+    apply: (peerId: string) =>
+      changes.withPermit(
+        Effect.gen(function* () {
+          if (stateUnknown) return yield* Effect.uninterruptible(disable());
+          if (registeredHost?.peerId !== peerId) return;
+          const policy = yield* resolvePolicy();
+          yield* dispatch(peerId, policy, setPolicy(peerId, policy), registeredHost.policy);
+        }),
+      ),
+    connect: (peerId: string, signalUrl: string, token: string) =>
+      changes.withPermit(
+        Effect.gen(function* () {
+          if (stateUnknown) yield* Effect.uninterruptible(disable());
+          const policy = yield* resolvePolicy();
+          yield* dispatch(peerId, policy, bridge.connect({ peerId, signalUrl, token, peer: "host", ...policy }), null);
+        }),
+      ),
+  };
+}
+
 class HostSignal extends Context.Service<
   HostSignal,
   {
     connect(peerId: string, signalUrl: string, token: string): Effect.Effect<void, RemoteWorkflowError>;
+    apply(peerId: string): Effect.Effect<void, RemoteWorkflowError>;
     move(peerId: string, signalUrl: string, token: string): Effect.Effect<void, RemoteWorkflowError>;
     disconnect(peerId: string): Effect.Effect<void, RemoteWorkflowError>;
   }
@@ -48,7 +148,10 @@ class HostSignal extends Context.Service<
     scope: Scope.Scope,
     pendingConnections: Set<Fiber.Fiber<void, RemoteWorkflowError>>,
     privateNetwork: () => boolean,
+    preferredLanAddresses: () => readonly string[],
+    preferredLanOnly: () => boolean,
   ) {
+    const network = hostNetworkCommands(bridge, privateNetwork, preferredLanAddresses, preferredLanOnly);
     const awaitSignal = Effect.fn("HostSignal.awaitSignal")(function* (
       peerId: string,
       open: Effect.Effect<void, RemoteWorkflowError>,
@@ -97,15 +200,9 @@ class HostSignal extends Context.Service<
     return Layer.succeed(
       HostSignal,
       HostSignal.of({
-        disconnect: (peerId) => bridge.disconnect(peerId),
-        connect: (peerId, signalUrl, token) =>
-          awaitSignal(
-            peerId,
-            Effect.suspend(() =>
-              bridge.connect({ peerId, signalUrl, token, peer: "host", privateNetwork: privateNetwork() }),
-            ),
-            false,
-          ),
+        disconnect: network.disconnect,
+        apply: network.apply,
+        connect: (peerId, signalUrl, token) => awaitSignal(peerId, network.connect(peerId, signalUrl, token), false),
         move: (peerId, signalUrl, token) =>
           awaitSignal(
             peerId,
@@ -126,6 +223,7 @@ export class TeamWebRtcHostGateway {
   readonly #pendingConnections = new Set<Fiber.Fiber<void, RemoteWorkflowError>>();
   readonly #retiring = new Set<Fiber.Fiber<void>>();
   readonly #peers = new Map<string, TeamWebRtcHostPeer>();
+  readonly #incomingRoutes = new Map<string, IncomingWebRtcRoute>();
   #hostId: string | null = null;
   #lastSignalEnd: string | null = null;
   #localApiPort: number | null = null;
@@ -162,9 +260,13 @@ export class TeamWebRtcHostGateway {
         this.#connectionScope,
         this.#pendingConnections,
         () => options.privateNetwork?.() ?? false,
+        () => options.preferredLanAddresses?.() ?? [],
+        () => options.preferredLanOnly?.() ?? false,
       ),
     );
     this.#bridge.on("incoming", this.#onIncoming);
+    this.#bridge.on("incomingRoute", this.#onIncomingRoute);
+    this.#bridge.on("pathLost", this.#onPathLost);
     this.#bridge.on("disconnected", this.#onDisconnected);
     this.#bridge.on("error", this.#onError);
     this.#bridge.on("signalClosed", this.#onSignalClosed);
@@ -241,7 +343,7 @@ export class TeamWebRtcHostGateway {
       if (this.#signalRecovery) yield* Fiber.interrupt(this.#signalRecovery);
       yield* this.#clearPeers();
       yield* Fiber.awaitAll([...this.#pendingConnections]);
-      if (hostId) yield* this.#bridge.disconnect(hostId);
+      if (hostId) yield* this.#provide(HostSignal.use((signal) => signal.disconnect(hostId)));
     }).pipe(
       Effect.onExit((exit) =>
         Effect.sync(() => {
@@ -251,6 +353,10 @@ export class TeamWebRtcHostGateway {
       ),
     );
   }, Effect.uninterruptible).bind(this);
+
+  isPublished(): boolean {
+    return this.#hostId !== null && !this.#signalEnded;
+  }
 
   signalHome(): string | null {
     return this.#hostId ? this.#signalHome : null;
@@ -415,7 +521,8 @@ export class TeamWebRtcHostGateway {
   }
 
   readonly applyNetworkRoute = Effect.fn("HostGateway.applyNetworkRoute")(function* (this: TeamWebRtcHostGateway) {
-    if (this.#hostId) yield* this.#bridge.setPrivateNetwork(this.#hostId, this.#options.privateNetwork?.() ?? false);
+    const hostId = this.#hostId;
+    if (hostId) yield* this.#provide(HostSignal.use((signal) => signal.apply(hostId)));
   }).bind(this);
 
   readonly revokeSession = Effect.fn("HostGateway.revokeSession")((sessionId: string) =>
@@ -437,6 +544,8 @@ export class TeamWebRtcHostGateway {
       Effect.ensuring(
         Effect.gen({ self: this }, function* () {
           this.#bridge.off("incoming", this.#onIncoming);
+          this.#bridge.off("incomingRoute", this.#onIncomingRoute);
+          this.#bridge.off("pathLost", this.#onPathLost);
           this.#bridge.off("disconnected", this.#onDisconnected);
           this.#bridge.off("error", this.#onError);
           this.#bridge.off("signalClosed", this.#onSignalClosed);
@@ -460,6 +569,7 @@ export class TeamWebRtcHostGateway {
   readonly #clearPeers = Effect.fn("HostGateway.clearPeers")(function* (this: TeamWebRtcHostGateway) {
     const peers = [...this.#peers.values()];
     this.#peers.clear();
+    this.#incomingRoutes.clear();
     yield* Effect.forEach(peers, (peer) => peer.dispose(), { concurrency: "unbounded", discard: true });
     yield* Fiber.awaitAll([...this.#retiring]);
   });
@@ -468,6 +578,7 @@ export class TeamWebRtcHostGateway {
     if (connection.hostId !== this.#hostId || this.#localApiPort === null || peerId === this.#hostId) return;
     let peer = this.#peers.get(peerId);
     if (!peer) {
+      logger.info(`Incoming WebRTC connection peer=${peerId} status=negotiating`);
       peer = new TeamWebRtcHostPeer(this.#options, {
         peerId,
         hostId: connection.hostId,
@@ -478,6 +589,37 @@ export class TeamWebRtcHostGateway {
     const fiber = this.#runtime.runFork(peer.incoming(connection));
     this.#operations.add(fiber);
     fiber.addObserver(() => this.#operations.delete(fiber));
+  };
+
+  getIncomingConnections(): IncomingDeviceConnection[] {
+    return [...this.#incomingRoutes].flatMap(([id, route]) => {
+      const sessionId = this.#peers.get(id)?.activeSessionId;
+      if (!sessionId || !route.path) return [];
+      return [
+        {
+          id,
+          sessionId,
+          path: route.path,
+          hostAddress: route.hostAddress && isIP(route.hostAddress) ? route.hostAddress : null,
+          deviceAddress: route.deviceAddress && isIP(route.deviceAddress) ? route.deviceAddress : null,
+          preferred: route.preferred === true,
+        },
+      ];
+    });
+  }
+
+  readonly #onPathLost = (peerId: string): void => {
+    this.#incomingRoutes.delete(peerId);
+  };
+
+  readonly #onIncomingRoute = (peerId: string, route: IncomingWebRtcRoute): void => {
+    if (!this.#peers.has(peerId)) return;
+    if (route.status === "selected") this.#incomingRoutes.set(peerId, route);
+    else this.#incomingRoutes.delete(peerId);
+    const hostAddress = route.hostAddress && isIP(route.hostAddress) ? route.hostAddress : "unknown";
+    const line = `Incoming WebRTC connection peer=${peerId} status=${route.status} policy=${route.policy} path=${route.path ?? "unknown"} hostAddress=${hostAddress} preferred=${route.preferred ?? "unknown"}`;
+    if (route.status === "selected") logger.info(line);
+    else logger.warn(line);
   };
 
   readonly #onDisconnected = (peerId: string): void => {
@@ -495,8 +637,12 @@ export class TeamWebRtcHostGateway {
         );
     } else {
       const peer = this.#peers.get(peerId);
-      if (peer) this.#retire(peer);
+      if (peer) {
+        logger.info(`Incoming WebRTC connection peer=${peerId} status=disconnected`);
+        this.#retire(peer);
+      }
       this.#peers.delete(peerId);
+      this.#incomingRoutes.delete(peerId);
     }
   };
 
