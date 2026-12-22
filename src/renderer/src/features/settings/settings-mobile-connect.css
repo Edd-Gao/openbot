@@ -610,3 +610,20 @@
   color: var(--openbot-text-muted);
   font-size: var(--openbot-text-sm);
 }
+
+.settings-mobile-lan-address {
+  align-items: center;
+}
+
+.settings-mobile-lan-address .settings-mobile-phone-name,
+.settings-mobile-lan-endpoints {
+  overflow-wrap: anywhere;
+}
+
+.settings-mobile-lan-dialog-body {
+  padding: var(--openbot-space-5) var(--openbot-space-6);
+}
+
+.settings-mobile-lan-dialog-footer {
+  justify-content: flex-end;
+}

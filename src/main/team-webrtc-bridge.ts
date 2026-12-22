@@ -18,6 +18,15 @@ import { RemoteWorkflowError, remoteCall, remoteDecode } from "./remote-service-
 
 export type TeamWebRtcChannel = "rpc" | "events" | "files" | "desktop";
 
+export interface IncomingWebRtcRoute {
+  policy: "openbot" | "private" | "preferred-only";
+  status: "selected" | "blocked" | "no-configured-candidate";
+  hostAddress: string | undefined;
+  deviceAddress: string | undefined;
+  path: "p2p" | "relay" | undefined;
+  preferred: boolean | undefined;
+}
+
 interface TeamWebRtcBridgeEvents {
   accountProfileChanged: [peerId: string];
   accountServersChanged: [peerId: string];
@@ -50,6 +59,7 @@ interface TeamWebRtcBridgeEvents {
   egressClosed: [peerId: string];
   egressData: [peerId: string, data: string | ArrayBuffer];
   path: [peerId: string, path: "p2p" | "relay"];
+  incomingRoute: [peerId: string, route: IncomingWebRtcRoute];
   error: [peerId: string, code: string, message: string, terminal?: boolean];
   iceServers: [peerId: string, servers: RemoteDesktopIceServer[]];
 }
@@ -96,6 +106,11 @@ const bridgeMessageSchema = z
     url: z.string().optional(),
     errorCode: z.number().int().optional(),
     errorText: z.string().optional(),
+    routePolicy: z.enum(["openbot", "private", "preferred-only"]).optional(),
+    routeStatus: z.enum(["selected", "blocked", "no-configured-candidate"]).optional(),
+    hostAddress: z.string().max(253).optional(),
+    deviceAddress: z.string().max(253).optional(),
+    preferred: z.boolean().optional(),
     code: z.string().optional(),
     message: z.string().optional(),
     terminal: z.boolean().optional(),
@@ -130,11 +145,19 @@ type BridgeCommand =
       peer: "host" | "client";
       iceTransportPolicy: "all" | "relay";
       privateNetwork?: boolean;
+      preferredLanAddresses?: string[];
+      preferredLanOnly?: boolean;
       waitForHost?: boolean;
     }
   | { type: "prepare-signal"; peerId: string; signalUrl: string; iceTransportPolicy: "all" | "relay" }
   | { type: "move-signal"; peerId: string; signalUrl: string; token: string }
-  | { type: "set-private-network"; peerId: string; privateNetwork: boolean }
+  | {
+      type: "set-private-network";
+      peerId: string;
+      privateNetwork: boolean;
+      preferredLanAddresses: string[];
+      preferredLanOnly: boolean;
+    }
   | {
       type:
         | "disconnect"
@@ -196,6 +219,8 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
       token: string;
       peer: "host" | "client";
       privateNetwork?: boolean;
+      preferredLanAddresses?: string[];
+      preferredLanOnly?: boolean;
       waitForHost?: boolean;
     },
   ) {
@@ -216,8 +241,16 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
     this: TeamWebRtcBridge,
     peerId: string,
     privateNetwork: boolean,
+    preferredLanAddresses: string[] = [],
+    preferredLanOnly = false,
   ) {
-    if (this.#port) yield* this.#command({ type: "set-private-network", peerId, privateNetwork });
+    yield* this.#command({
+      type: "set-private-network",
+      peerId,
+      privateNetwork,
+      preferredLanAddresses,
+      preferredLanOnly,
+    });
   }).bind(this);
 
   readonly prepareSignal = (peerId: string, signalUrl: string): Effect.Effect<void, RemoteWorkflowError> =>
@@ -236,6 +269,14 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
   readonly disconnect = Effect.fn("TeamWebRtcBridge.disconnect")(function* (this: TeamWebRtcBridge, peerId: string) {
     this.#peers.delete(peerId);
     if (this.#port) yield* this.#command({ type: "disconnect", peerId });
+  }).bind(this);
+
+  readonly disconnectHost = Effect.fn("TeamWebRtcBridge.disconnectHost")(function* (
+    this: TeamWebRtcBridge,
+    peerId: string,
+  ) {
+    yield* this.#command({ type: "disconnect", peerId });
+    this.#peers.delete(peerId);
   }).bind(this);
 
   readonly disconnectPeer = Effect.fn("TeamWebRtcBridge.disconnectPeer")(function* (
@@ -286,12 +327,19 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
     return structuredClone(this.#iceServers.get(peerId) ?? []);
   }
 
-  readonly stop = Effect.fn("TeamWebRtcBridge.stop")(function* (this: TeamWebRtcBridge) {
+  readonly stop = (mode: "graceful" | "immediate" = "graceful") => this.#shutdown(mode);
+
+  readonly #shutdown = Effect.fn("TeamWebRtcBridge.stop")(function* (
+    this: TeamWebRtcBridge,
+    mode: "graceful" | "immediate",
+  ) {
     if (this.#stopping) return yield* Deferred.await(this.#stopping);
+    const affected = mode === "immediate" ? [...this.#peers] : [];
     const stopping = Deferred.makeUnsafe<void, RemoteWorkflowError>();
     this.#stopping = stopping;
     yield* Effect.gen({ self: this }, function* () {
-      if (this.#port) yield* this.#command({ type: "close", peerId: "all" }).pipe(Effect.ignore);
+      if (mode !== "immediate" && this.#port)
+        yield* this.#command({ type: "close", peerId: "all" }).pipe(Effect.ignore);
       this.#ready = null;
       yield* Scope.close(this.#scope, Exit.void);
       yield* remoteDecode(() => this.#reset(sourceText("error.remote.bridgeStopped")));
@@ -304,7 +352,12 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
         }),
       ),
     );
+    this.#notifyDisconnected(affected);
   }, Effect.uninterruptible).bind(this);
+
+  #notifyDisconnected(peers: readonly string[]): void {
+    for (const peerId of peers) this.emit("disconnected", peerId);
+  }
 
   #reset(message: string): void {
     const port = this.#port;
@@ -353,6 +406,7 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
     this.#port = port1;
     const ready = Deferred.makeUnsafe<void, RemoteWorkflowError>();
     const listener = (event: { data: unknown }) => {
+      if (this.#port !== port1) return;
       const message = bridgeMessageSchema.parse(event.data);
       this.#handleMessage(message);
       if (message.type === "bridge-ready") Deferred.doneUnsafe(ready, Effect.void);
@@ -369,7 +423,7 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
         ready,
         Effect.fail(new RemoteWorkflowError({ cause: new Error(sourceText("error.remote.bridgeStopped")) })),
       );
-      if (!this.#stopping) for (const peerId of peers) this.emit("disconnected", peerId);
+      if (!this.#stopping) this.#notifyDisconnected(peers);
     };
     yield* remoteDecode(() => {
       port1.on("message", listener);
@@ -546,7 +600,16 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
       logger.warn(
         `WebRTC ${message.side ?? "unknown"} connection cannot use ${iceServerErrorDetail(message.url ?? "", message.errorCode, message.errorText ?? "")}`,
       );
-    else if (message.type === "ice-servers" && message.iceServers) {
+    else if (message.type === "incoming-route" && message.routePolicy && message.routeStatus) {
+      this.emit("incomingRoute", message.peerId, {
+        policy: message.routePolicy,
+        status: message.routeStatus,
+        hostAddress: message.hostAddress,
+        deviceAddress: message.deviceAddress,
+        path: message.path,
+        preferred: message.preferred,
+      });
+    } else if (message.type === "ice-servers" && message.iceServers) {
       this.#iceServers.set(message.peerId, message.iceServers);
       this.emit("iceServers", message.peerId, structuredClone(message.iceServers));
     } else if (message.type === "data" && message.channel && message.data !== undefined)
