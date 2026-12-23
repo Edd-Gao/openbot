@@ -18,6 +18,8 @@ export const messages = {
   "error.remote.linuxNeedsX11": "Desktop jarak jauh di Linux memerlukan sesi X11. Wayland tidak didukung.",
   "error.remote.macosUpdateRequired":
     "Desktop jarak jauh memerlukan macOS {version} atau yang lebih baru di host. Perbarui macOS di host, lalu coba lagi.",
+  "error.remote.lanRuntimeMissing":
+    "Perbarui runtime desktop jarak jauh untuk menggunakan alamat LAN yang Anda tetapkan.",
   "error.remote.runtimeMissing":
     "Runtime Sunshine dan Moonlight Web tidak ada atau tidak didukung di host ini. Instal rilis lengkap OpenBot di Mac, host Windows x64, atau host Linux x64, lalu mulai ulang OpenBot.",
   "error.remote.testActive": "Uji desktop jarak jauh sedang berjalan. Coba lagi setelah selesai.",

@@ -44,6 +44,7 @@ import { closedQuestionsNote } from "./prompts";
 import { quietRoutineRun, ROUTINE_NO_UPDATE_TOOL, ROUTINE_REPORT_FAILURE_TOOL } from "./routine-quiet-runs";
 import { COMPLETE_ROUTINE_TOOL } from "./routine-tools";
 import { pendingSkillSuggestionNote } from "./skill-suggestion";
+import { SMALL_PAYMENT_TURN_BLOCKED_NOTE } from "./small-payment-policy";
 
 export function responseAttachmentMessageId(threadId: string, turnId: string, callId: string): string {
   const digest = createHash("sha256").update(`${threadId}\0${turnId}\0${callId}`).digest("hex").slice(0, 32);
@@ -157,6 +158,8 @@ export interface DeliveryPromptSources {
   repeatsHandledResult?: boolean;
   channelReturn?: boolean;
   externalChat?: boolean;
+  smallPaymentTurnBlocked?: boolean;
+  smallPaymentTurnNote?: string | null;
   meetingContext?: string | undefined;
   taskReport?: TaskReportState | null;
   taskReportWaiting?: readonly string[];
@@ -876,6 +879,8 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
     agentNames.get(delivery.recipientAgentId) ?? "Agent",
   );
   const notes: string[] = skillSuggestion ? [skillSuggestion] : [];
+  if (sources.smallPaymentTurnNote) notes.unshift(sources.smallPaymentTurnNote);
+  else if (sources.smallPaymentTurnBlocked) notes.unshift(SMALL_PAYMENT_TURN_BLOCKED_NOTE);
   if (managedAttachments.length) {
     text += `${ATTACHED_FILES_HEADER}${managedAttachments.map((item) => `- ${item.name}: ${item.path}`).join("\n")}`;
     text += pastedTextBlocks(context, sources);

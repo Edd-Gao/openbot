@@ -68,6 +68,7 @@ import {
   type DetectedModelServer,
   type DiscoverModelsResult,
   decodeExternalLinkTarget,
+  decodePreferredLanAddresses,
   decodeScheduledUpdateRestart,
   type ExportResult,
   type ExternalLinkBrowser,
@@ -83,6 +84,7 @@ import {
   type HostedSiteSummary,
   IDLE_RESTART_TARGETS,
   type IdleRestart,
+  type IncomingDeviceConnection,
   isAgentMemoryLimit,
   isAgentModel,
   isAgentProvider,
@@ -133,6 +135,7 @@ import {
   type NotificationOpenedEvent,
   type NotificationPreference,
   type OnePasswordConnectorStatus,
+  type PreferredLanApplyStatus,
   type ProviderDetectionSettings,
   parseGitHubConnectorRepositories,
   parseGitHubConnectorStatus,
@@ -644,7 +647,61 @@ export function decodeRemoteSessionReusePreference(value: unknown): RemoteSessio
 export function decodeRemoteNetworkRouteState(value: unknown): RemoteNetworkRouteState {
   const state = decodeRecord(value, "remote network route");
   if (!isRemoteNetworkRoute(state.route)) throw new Error("Invalid remote network route.");
-  return { route: state.route, tailscaleConnected: requiredBoolean(state, "tailscaleConnected") };
+  const addresses = decodePreferredLanAddresses(state.preferredLanAddresses ?? []);
+  const connections = state.incomingConnections ?? [];
+  if (!Array.isArray(connections)) throw new Error("Invalid incoming connections.");
+  const incomingConnections = connections.map((item: unknown): IncomingDeviceConnection => {
+    const peer = decodeRecord(item, "incoming connection");
+    const { path, hostAddress, deviceAddress, deviceName } = peer;
+    if (
+      (path !== "p2p" && path !== "relay") ||
+      (hostAddress !== null && !isString(hostAddress)) ||
+      (deviceAddress !== null && !isString(deviceAddress)) ||
+      (deviceName !== undefined && deviceName !== null && !isString(deviceName))
+    )
+      throw new Error("Invalid incoming connection.");
+    return {
+      id: requiredString(peer, "id"),
+      sessionId: requiredString(peer, "sessionId"),
+      path,
+      hostAddress,
+      deviceAddress,
+      preferred: requiredBoolean(peer, "preferred"),
+      ...(deviceName !== undefined ? { deviceName } : {}),
+    };
+  });
+  if (!addresses) throw new Error("Invalid preferred LAN addresses.");
+  let applyStatus: PreferredLanApplyStatus | undefined;
+  if (state.applyStatus !== undefined) {
+    const raw = decodeRecord(state.applyStatus, "preferred LAN apply status");
+    const { state: applyState, version, error, updatedAt } = raw;
+    if (applyState !== "idle" && applyState !== "pending" && applyState !== "applied" && applyState !== "failed") {
+      throw new Error("Invalid preferred LAN apply state.");
+    }
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) {
+      throw new Error("Invalid preferred LAN apply version.");
+    }
+    if (error !== null && !isString(error)) {
+      throw new Error("Invalid preferred LAN apply error.");
+    }
+    if (updatedAt !== undefined && !isString(updatedAt)) {
+      throw new Error("Invalid preferred LAN apply timestamp.");
+    }
+    applyStatus = {
+      state: applyState,
+      version,
+      error,
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+    };
+  }
+  return {
+    route: state.route,
+    preferredLanAddresses: addresses,
+    incomingConnections,
+    preferredLanOnly: state.preferredLanOnly === undefined ? false : requiredBoolean(state, "preferredLanOnly"),
+    tailscaleConnected: requiredBoolean(state, "tailscaleConnected"),
+    ...(applyStatus ? { applyStatus } : {}),
+  };
 }
 
 export function decodeNotificationPreference(value: unknown): NotificationPreference {

@@ -82,6 +82,7 @@ import { CONVERSATION_UNREAD_FROM_CODECS } from "./conversation-unread-from-v1";
 import { CREDITS_HOLD_OWN_CODECS } from "./credits-hold-own-v1";
 import { CRM_CODECS } from "./crm-v1";
 import { CUSTOM_AGENTS_CODECS } from "./custom-agents-v1";
+import { CUSTOM_LAN_SETTINGS_CODECS } from "./custom-lan-settings-v1";
 import { CUSTOM_PROVIDER_EDIT_CODECS } from "./custom-provider-edit-v1";
 import { CUSTOM_PROVIDER_HARNESS_CHOICE_CODECS } from "./custom-provider-harness-choice-v1";
 import { CUSTOM_PROVIDER_HARNESS_CODECS } from "./custom-provider-harness-v1";
@@ -508,6 +509,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...ROUTINE_CALENDAR_PAGE_CODECS,
   ...ROUTINE_CALENDAR_WORKFLOWS_CODECS,
   ...AGENT_BACKGROUND_WORK_STOP_CODECS,
+  ...CUSTOM_LAN_SETTINGS_CODECS,
 ]);
 
 export function optionalRouteCodec(path: string): OptionalRouteCodec | undefined {

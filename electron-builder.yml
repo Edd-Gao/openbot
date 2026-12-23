@@ -20,7 +20,7 @@ electronFuses:
   grantFileProtocolExtraPrivileges: false
 publish:
   provider: github
-  owner: openbot-hub
+  owner: Edd-Gao
   repo: openbot
 files:
   - out/**/*

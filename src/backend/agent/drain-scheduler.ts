@@ -54,6 +54,7 @@ import {
   type ChatGuidance,
   CURRENT_MESSAGE_SEPARATOR,
   combinedPromptInput,
+  type DeliveryInputItem,
   deliveryPromptInput,
   joinCompactCommand,
   type OpenThreadNote,
@@ -82,6 +83,11 @@ import type { ProviderRuntime } from "./provider-runtime";
 import type { RoutineScheduler } from "./routine-scheduler";
 import { RoutineStartRetry } from "./routine-start-retry";
 import { sessionSettingsOverrides } from "./session-settings";
+import {
+  evaluateSmallPaymentTurnNote,
+  type SmallPaymentDeliveryContext,
+  type SmallPaymentPolicyRuntimeSnapshot,
+} from "./small-payment-policy";
 import {
   isCodexCompactionRefusal,
   isCodexThreadInUse,
@@ -137,8 +143,10 @@ export interface DrainHooks {
   sendsVoiceAudio(provider: string): boolean;
   sharedComputers(memberId: string | undefined): readonly ClientComputerInfo[];
   senderRole(memberId: string | undefined): TeamRole | null;
+  isTrustedOwner?(memberId: string | undefined): boolean;
   closedQuestions(deliveryId: string): readonly string[];
   chatGuidance: ChatGuidance;
+  smallPaymentPolicy?: () => SmallPaymentPolicyRuntimeSnapshot;
   reminderText(agent: AgentSummary, threadId: string, ref: ReminderReference): string | null;
   reminderFailed(ref: ReminderReference): void;
   requeueChannelDelivery(deliveryId: string, continueWork?: boolean): Effect.Effect<boolean>;
@@ -1251,12 +1259,46 @@ export class DrainScheduler {
         sentStopNotes.set(providerThreadId, stopNote);
         return { openBotStopNote: stopNote.text };
       };
+      const smallPaymentTurnNoteFor = (providerThreadId: string): string | null => {
+        const latestSnapshot = this.#hooks.smallPaymentPolicy?.();
+        if (!latestSnapshot) return null;
+        const deliveries: SmallPaymentDeliveryContext[] = batch.map((item) => {
+          const sender = this.#mailbox.senderMember(item.delivery.messageId);
+          const trustedOwner = this.#hooks.isTrustedOwner
+            ? this.#hooks.isTrustedOwner(sender?.id)
+            : sender !== undefined && this.#hooks.senderRole(sender.id) === "owner";
+          return {
+            senderKind: item.delivery.sender.kind,
+            trustedOwner,
+            externalChat: this.#messaging?.ownsDelivery(item.delivery.id) === true,
+            channelId: item.channelId ?? null,
+            isReminder: this.#mailbox.isReminderDelivery(item.delivery.id),
+            isLiveVoice: this.#hooks.liveVoiceRelayed(item.delivery.id) !== null,
+          };
+        });
+        return evaluateSmallPaymentTurnNote(latestSnapshot.policy, {
+          agentId: agent.id,
+          deliveries,
+          isSideThread: !mainLane || ownSession,
+          sessionHadSmallPaymentPolicy: this.#threads.sessionHasSmallPaymentPolicy(providerThreadId),
+          sessionPolicyFingerprint: this.#threads.sessionSmallPaymentFingerprint(providerThreadId),
+          currentPolicyFingerprint: latestSnapshot.fingerprint,
+        });
+      };
+      const prependSmallPaymentNote = (items: DeliveryInputItem[], note: string | null): DeliveryInputItem[] => {
+        if (!note) return items;
+        return items.map((item, index) =>
+          index === 0 && item.type === "text"
+            ? { ...item, text: `${note}${CURRENT_MESSAGE_SEPARATOR}${item.text}` }
+            : item,
+        );
+      };
       const inputForThread = (providerThreadId: string) => {
         if (reminder) {
           const thread = this.#conversation.publicThreadId(agent.id, providerThreadId);
           const text = ref && mainLane && this.#hooks.reminderText(agent, thread, ref);
           if (!text) throw new ReminderCancelled();
-          return [{ type: "text" as const, text }];
+          return prependSmallPaymentNote([{ type: "text" as const, text }], smallPaymentTurnNoteFor(providerThreadId));
         }
         const pending = this.#threads.consumePendingHandoff(providerThreadId);
         const update = ownSession
@@ -1270,12 +1312,13 @@ export class DrainScheduler {
           : undefined;
         acceptRoutineContext = update?.accepted;
         const handoff = update?.text ?? pending;
-        const input =
+        const baseInput =
           deltaInput && shortened?.sendsDelta(delivery.id, providerThreadId)
             ? deltaInput
             : planNote !== undefined && handoff && handoffHasHistory(handoff)
               ? restatedContinuationInput(promptInput(execution?.text), planNote)
               : completeInput;
+        const input = prependSmallPaymentNote(baseInput, smallPaymentTurnNoteFor(providerThreadId));
         if (!handoff) return input;
         if (pending) sentHandoffs.set(providerThreadId, pending);
         const withHandoff = prependPromptText(joinCompactCommand(input), `${handoff}${CURRENT_MESSAGE_SEPARATOR}`);
@@ -1400,6 +1443,7 @@ export class DrainScheduler {
       confirmedTurnId = response.turn.id;
       acceptRoutineContext?.();
       this.#hooks.clearStopNote(threadId, sentStopNotes.get(threadId));
+      this.#threads.clearSmallPaymentPolicyDrift(threadId);
       this.#busyRetries.delete(agent.id);
       this.#turnModels.set(laneKey({ agentId: agent.id, taskId: laneId }), {
         turnId: response.turn.id,

@@ -134,6 +134,7 @@ export interface ChannelHooks {
     turnId: string,
     messageId: string,
     text: string,
+    meta?: { channelId: string; authorKind: ChannelMessage["author"]["kind"]; authorId: string },
   ): Effect.Effect<"accepted" | "rejected" | "uncertain", ChannelOperationError>;
   releaseQuestions?(agentId: string, threadId: string, turnId: string): void;
   changed(channelId: string, revision: number, messagesOnly?: boolean): void;
@@ -4099,6 +4100,11 @@ export class ChannelService {
       turnId,
       task.requestMessageId,
       `The user corrected this task. Apply this current request and do not present earlier work as its completion.\n\n${history.delta ?? history.text}`,
+      {
+        channelId,
+        authorKind: request.author.kind,
+        authorId: request.author.id,
+      },
     ).pipe(
       Effect.mapError(channelFailure),
       Effect.onError(() => Effect.sync(() => this.#steeringAssignments.delete(current.id))),

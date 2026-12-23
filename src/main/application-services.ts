@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -99,6 +100,11 @@ import { pasteCodeLoginSupported } from "../backend/agent/cli-code-login";
 import { toHostedSiteOperationFailed } from "../backend/agent/hosted-site-coordinator";
 import { toMcpGatewayFailed } from "../backend/agent/mcp-gateway";
 import { ProviderAccountStore } from "../backend/agent/provider-account-store";
+import {
+  SMALL_PAYMENT_FX_CACHE_FILE,
+  SMALL_PAYMENT_POLICY_FILE,
+  SmallPaymentPolicyStore,
+} from "../backend/agent/small-payment-policy";
 import { toToolOperationFailed } from "../backend/agent/tool-operation";
 import { AgentApiKeys } from "../backend/agent-api-keys";
 import { AgentDatabaseSupervisor } from "../backend/agent-data/agent-database-supervisor";
@@ -303,6 +309,7 @@ import {
 } from "./cua-driver-runtime";
 import { type CustomAgentChanges, createCustomAgentChanges } from "./custom-agent-changes";
 import { CUSTOM_AGENTS_FILE, CustomAgentStore } from "./custom-agent-store";
+import { type CustomLanSettingsControl, createCustomLanSettingsControl } from "./custom-lan-settings-control";
 import { type CustomProviderChanges, createCustomProviderChanges } from "./custom-provider-changes";
 import { CustomProviderStore } from "./custom-provider-store";
 import { DASHBOARD_PAGE_PUBLISH_FOLDER, DashboardPagePublisher } from "./dashboard-page-publisher";
@@ -540,6 +547,7 @@ import { decodeVoid } from "./remote-host-decoding";
 import {
   createRemoteNetworkRoutePreferenceStore,
   type RemoteNetworkRoutePreferenceStore,
+  resolvePreferredLanAddresses,
 } from "./remote-network-route-preference-store";
 import { jitteredPollDelay, watchServerClaims } from "./remote-server-host-directory";
 import { RemoteServerManager } from "./remote-server-manager";
@@ -950,6 +958,7 @@ export interface ApplicationServices extends RemoteSessionServices {
   claudeUserSetup: ClaudeUserSetupControl;
   cacheExpiryCompaction: CacheExpiryCompactionControl;
   backgroundCompaction: BackgroundCompactionControl;
+  customLanSettings: CustomLanSettingsControl;
   promptSuggestions: PromptSuggestionsControl;
   voiceAudio: VoiceAudioControl;
   mediaApprovalCredits: MediaApprovalCreditsControl;
@@ -2078,6 +2087,10 @@ export async function createApplicationServices({
   const backgroundCompaction = createBackgroundCompactionPreferenceStore(
     join(app.getPath("userData"), BACKGROUND_COMPACTION_PREFERENCE_FILE),
   );
+  const smallPaymentPolicy = new SmallPaymentPolicyStore({
+    policyPath: join(app.getPath("userData"), SMALL_PAYMENT_POLICY_FILE),
+    fxCachePath: join(app.getPath("userData"), SMALL_PAYMENT_FX_CACHE_FILE),
+  });
   const promptSuggestions = createPromptSuggestionsPreferenceStore(
     join(app.getPath("userData"), PROMPT_SUGGESTIONS_PREFERENCE_FILE),
   );
@@ -2153,6 +2166,7 @@ export async function createApplicationServices({
       claudeUserSetup.load(),
       cacheExpiryCompaction.load(),
       backgroundCompaction.load(),
+      smallPaymentPolicy.load(),
       promptSuggestions.load(),
       voiceAudioPreference.load(),
       mediaApprovalCredits.load(),
@@ -3002,6 +3016,7 @@ export async function createApplicationServices({
     crmAgentVisibleToMembers: (agentId) => host.agentVisibleToMembers(agentId),
     personCanAdminister: (personId) => host.personCanAdminister(personId),
     personRole: (personId) => host.personRole(personId),
+    isTrustedOwnerPerson: (personId) => host.isTrustedOwnerPerson(personId),
     mcpServerOwners: {
       added: (mcpServerId, personId) =>
         mcpSignInSharedWithOthers(service.listMcpServers(), mcpServerId, (id) => mcpServerOwners.addedBy(id, personId))
@@ -3040,6 +3055,7 @@ export async function createApplicationServices({
     skillLearner: () => localSkillLearner(skills),
     responseStyle: () => serverPersonality.responseStyle(),
     sharedInstructions: () => serverSharedInstructions.get(),
+    smallPaymentPolicy: () => smallPaymentPolicy.runtimeSnapshot(),
     timezone: () => serverTimezone.effective(),
     chosenTimezone: () => serverTimezone.get().timezone,
     followUpSources: {
@@ -3103,6 +3119,7 @@ export async function createApplicationServices({
   );
   serverPersonality.onChange(() => service.responseStyleChanged());
   serverSharedInstructions.onChange(() => service.sharedInstructionsChanged());
+  smallPaymentPolicy.onChange(() => service.smallPaymentPolicyChanged());
   hostTurnLimits.onChange(() => service.turnLimitsChanged());
   let skillRevision = skillLearning.get().mode === "automatic";
   skillLearning.onChange(({ mode }) => {
@@ -3116,6 +3133,13 @@ export async function createApplicationServices({
   const backgroundCompactionSetting = backgroundCompactionControl(backgroundCompaction, (enabled) =>
     service.backgroundCompactionChanged(enabled),
   );
+  const customLanSettings = createCustomLanSettingsControl({
+    remoteNetworkRoute,
+    smallPaymentPolicy,
+    applyRemoteNetworkRoute: () => runCauseEffect(host.applyNetworkRoute()),
+    getIncomingConnections: () => host.getIncomingConnections(),
+  });
+  teardown.push(TEARDOWN_ORDER.service, "custom LAN settings control", () => customLanSettings.dispose());
   const promptSuggestionsSetting = promptSuggestionsControl(promptSuggestions);
   const voiceAudio = voiceAudioControl(
     voiceAudioPreference,
@@ -4628,6 +4652,7 @@ export async function createApplicationServices({
       claudeUserSetup: claudeUserSetupSetting,
       cacheExpiryCompaction: cacheExpiryCompactionSetting,
       backgroundCompaction: backgroundCompactionSetting,
+      customLanSettings,
       promptSuggestions: promptSuggestionsSetting,
       voiceAudio,
       mediaApprovalCredits: mediaApprovalCreditsSetting,
@@ -4705,6 +4730,8 @@ export async function createApplicationServices({
     teamWebRtcBridge,
     peerMemberChanged: browserEgress.peerMemberChanged,
     privateNetwork: () => remoteNetworkRoute.get().route === "private",
+    preferredLanAddresses: () => remoteNetworkRoute.get().preferredLanAddresses ?? [],
+    preferredLanOnly: () => remoteNetworkRoute.get().preferredLanOnly === true,
     registerRemoteHost: (input) => {
       const account = centralAuth.getState();
       if (account.status === "signed_in" && defaultServer?.shouldRegister(account.user.id, input.hostId))
@@ -4855,6 +4882,16 @@ export async function createApplicationServices({
       return display ? screen.dipToScreenPoint({ x: display.bounds.x, y: display.bounds.y }) : undefined;
     },
     writeRemoteDesktopClipboard: (text) => clipboard.writeText(text),
+    getRemoteDesktopLanPolicy: () => {
+      const { route, preferredLanAddresses = [], preferredLanOnly = false } = remoteNetworkRoute.get();
+      return preferredLanAddresses.length || preferredLanOnly
+        ? { addresses: preferredLanAddresses, only: preferredLanOnly, privateNetwork: route === "private" }
+        : null;
+    },
+    resolveRemoteDesktopLanPolicy: (policy) =>
+      resolvePreferredLanAddresses(policy.addresses).pipe(
+        Effect.map((addresses) => ({ ...policy, addresses: addresses.filter((address) => isIP(address) !== 0) })),
+      ),
     getRemoteDesktopIceServers: () =>
       Effect.try({
         try: () => {
@@ -6066,6 +6103,7 @@ export async function createApplicationServices({
     claudeUserSetup: claudeUserSetupSetting,
     cacheExpiryCompaction: cacheExpiryCompactionSetting,
     backgroundCompaction: backgroundCompactionSetting,
+    customLanSettings,
     promptSuggestions: promptSuggestionsSetting,
     voiceAudio,
     mediaApprovalCredits: mediaApprovalCreditsSetting,

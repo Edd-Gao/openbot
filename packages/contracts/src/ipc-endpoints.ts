@@ -389,6 +389,7 @@ import type {
   DetectedAcpAgent,
   SaveCustomAgentInput,
 } from "./ipc-custom-agents";
+import type { PreferredLanHostUpdate, SmallPaymentPolicy, SmallPaymentPolicyUpdate } from "./ipc-custom-lan-settings";
 import type {
   CustomProviderResult,
   CustomProviderSummary,
@@ -662,7 +663,7 @@ import type {
   RemoteDesktopTestStatus,
 } from "./ipc-remote-desktop-setup";
 import type {
-  RemoteNetworkRoutePreference,
+  RemoteNetworkRouteChange,
   RemoteNetworkRouteState,
   RemoteSessionReusePreference,
 } from "./ipc-remote-sessions";
@@ -998,9 +999,7 @@ export const IPC_ENDPOINTS = {
       "app:set-remote-session-reuse",
     ),
     getRemoteNetworkRoute: request<undefined, RemoteNetworkRouteState>()("app:get-remote-network-route"),
-    setRemoteNetworkRoute: request<RemoteNetworkRoutePreference, RemoteNetworkRouteState>()(
-      "app:set-remote-network-route",
-    ),
+    setRemoteNetworkRoute: request<RemoteNetworkRouteChange, RemoteNetworkRouteState>()("app:set-remote-network-route"),
     getAppBehaviorPreference: request<undefined, AppBehaviorPreference>()("app:get-behavior-preference"),
     setAppBehaviorPreference: request<AppBehaviorPreferenceChange, AppBehaviorPreference>()(
       "app:set-behavior-preference",
@@ -1586,6 +1585,16 @@ export const IPC_ENDPOINTS = {
     ),
     setBackgroundCompaction: scopedRequest<boolean, BackgroundCompactionSetting, "required">()(
       "host-admin:set-background-compaction",
+    ),
+    getPreferredLanSettings: scopedQuery<RemoteNetworkRouteState, "required">()(
+      "host-admin:get-preferred-lan-settings",
+    ),
+    setPreferredLanSettings: scopedRequest<PreferredLanHostUpdate, RemoteNetworkRouteState, "required">()(
+      "host-admin:set-preferred-lan-settings",
+    ),
+    getSmallPaymentPolicy: scopedQuery<SmallPaymentPolicy, "required">()("host-admin:get-small-payment-policy"),
+    setSmallPaymentPolicy: scopedRequest<SmallPaymentPolicyUpdate, SmallPaymentPolicy, "required">()(
+      "host-admin:set-small-payment-policy",
     ),
     getPromptSuggestions: scopedQuery<PromptSuggestionsSetting, "required">()("host-admin:get-prompt-suggestions"),
     setPromptSuggestions: scopedRequest<boolean, PromptSuggestionsSetting, "required">()(

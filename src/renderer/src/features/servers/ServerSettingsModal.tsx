@@ -12,6 +12,7 @@ import {
 } from "@openbot/contracts/ipc";
 import { BACKGROUND_COMPACTION_CAPABILITY } from "@openbot/contracts/team-protocol/background-compaction-v1";
 import { CRM_CAPABILITY } from "@openbot/contracts/team-protocol/crm-v1";
+import { CUSTOM_LAN_SETTINGS_CAPABILITY } from "@openbot/contracts/team-protocol/custom-lan-settings-v1";
 import { EMAIL_CAPABILITY } from "@openbot/contracts/team-protocol/email-v1";
 import { GOOGLE_APPS_USAGE_CAPABILITY } from "@openbot/contracts/team-protocol/google-apps-usage-v1";
 import { OPENBOT_MCP_CAPABILITY } from "@openbot/contracts/team-protocol/openbot-mcp-v1";
@@ -43,6 +44,7 @@ import {
   Settings,
   SettingsSection,
   ShieldCheck,
+  SlidersHorizontal,
   Smile,
   Sparkles,
   Store,
@@ -90,6 +92,7 @@ import type {
 } from "../settings/provider-prompt-suggestions";
 import type { HostVoiceAudioOptions, ProviderVoiceAudioSource } from "../settings/provider-voice-audio";
 import { type ServerVaultOptions, ServerVaultPanel } from "../vault/ServerVaultPanel";
+import { customLanCopy } from "./custom-lan-copy";
 import { type LinkServer, type OpenBotMcpCalls, OpenBotMcpPanel } from "./OpenBotMcpPanel";
 import type { ServerAgentLimitOptions } from "./ServerAgentLimitSetting";
 import { createServerAgentsSection, type ServerAgentDefaultsOptions } from "./ServerAgentsSection";
@@ -102,6 +105,7 @@ import type { ServerBrowsingMemoryOptions } from "./ServerBrowsingMemorySetting"
 import { type CompanySignInCalls, createServerCompanySignInSection } from "./ServerCompanySignInSection";
 import type { ServerComputerAccessOptions } from "./ServerComputerAccessSetting";
 import { ServerCrmSetting } from "./ServerCrmSetting";
+import { type ServerCustomLanOptions, ServerCustomTab } from "./ServerCustomTab";
 import { ServerDesktopPanel } from "./ServerDesktopPanel";
 import { ServerEmailSetting } from "./ServerEmailSetting";
 import type { ServerGeminiLiveKeyOptions } from "./ServerGeminiLiveKeySetting";
@@ -211,6 +215,7 @@ export interface ServerSettingsModalProps {
   crm?: CrmHost | undefined;
   email?: EmailHost | undefined;
   backgroundCompaction?: ServerBackgroundCompactionOptions | undefined;
+  customLan?: ServerCustomLanOptions | undefined;
   initialSection?: ServerSettingsSection | null;
   initialSectionRequest?: number | undefined;
   onSectionChange?: ((section: ServerSettingsSection) => void) | undefined;
@@ -248,7 +253,8 @@ export type ServerSettingsSection =
   | "transfer"
   | "routines"
   | "browser-profiles"
-  | "experimental";
+  | "experimental"
+  | "custom";
 type Section = ServerSettingsSection;
 
 const sections = {
@@ -275,7 +281,7 @@ const sections = {
     title: "server.settings.experimentalTitle",
     description: "server.settings.experimentalDescription",
   },
-} as const satisfies Record<Section, { title: AppTextKey; description: AppTextKey }>;
+} as const satisfies Record<Exclude<Section, "custom">, { title: AppTextKey; description: AppTextKey }>;
 
 const SECTION_ROWS: Partial<Record<Section, readonly AppTextKey[]>> = {
   general: [
@@ -340,10 +346,16 @@ const NAV_SECTIONS: ReadonlyArray<{ value: Section; icon: typeof Settings; group
   { value: "import", icon: Download, group: "server.settings.group.server" },
   { value: "transfer", icon: ArrowLeftRight, group: "server.settings.group.server" },
   { value: "experimental", icon: FlaskConical, group: "server.settings.group.server" },
+  { value: "custom", icon: SlidersHorizontal, group: "server.settings.group.server" },
 ];
 
 export function ServerSettingsModal(props: ServerSettingsModalProps) {
-  const { t, errorMessage } = useText();
+  const { t, locale, errorMessage } = useText();
+  const customCopy = () => customLanCopy(locale());
+  const sectionTitle = (value: Section): string =>
+    value === "custom" ? customCopy().tabTitle : t(sections[value].title);
+  const sectionDescription = (value: Section): string =>
+    value === "custom" ? customCopy().tabDescription : t(sections[value].description);
   const [section, setSection] = createSignal<Section>("general");
   createEffect(
     () => ({ shown: section(), notify: props.onSectionChange }),
@@ -471,6 +483,12 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
       return undefined;
     return options;
   }
+  function customLanOptions(): ServerCustomLanOptions | undefined {
+    const options = props.customLan;
+    if (!options || !actionsAvailable() || !serverCanAdminister(props.server, CUSTOM_LAN_SETTINGS_CAPABILITY))
+      return undefined;
+    return options;
+  }
   const experimentalAvailable = () => Boolean(crmHost() || backgroundCompactionOptions());
   function googleAppsOptions(): ServerGoogleAppsOptions | undefined {
     const options = props.googleApps;
@@ -569,11 +587,19 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         return Boolean(props.browserProfiles);
       case "experimental":
         return experimentalAvailable();
+      case "custom":
+        return Boolean(customLanOptions());
     }
   };
   const sectionMatches = (value: Section): boolean => {
     const needle = props.sectionQuery?.trim().toLocaleLowerCase();
     if (!needle) return true;
+    if (value === "custom") {
+      const copy = customCopy();
+      return [copy.tabTitle, copy.tabDescription, ...copy.searchKeywords].some((words) =>
+        words.toLocaleLowerCase().includes(needle),
+      );
+    }
     const { title, description } = sections[value];
     const names = value === "providers" ? PROVIDER_SEARCH_NAMES : [];
     return [...[title, description, ...(SECTION_ROWS[value] ?? [])].map((key) => t(key)), ...names].some((words) =>
@@ -739,6 +765,13 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
     },
   );
 
+  createEffect(
+    () => section() === "custom" && !customLanOptions(),
+    (gone) => {
+      if (gone) setSection("general");
+    },
+  );
+
   const requestedSection = createMemo(() => (props.open ? availableInitialSection() : null));
   createEffect(
     () => ({ requested: requestedSection(), request: props.initialSectionRequest }),
@@ -781,7 +814,8 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         value === "transfer" ||
         value === "routines" ||
         value === "browser-profiles" ||
-        value === "experimental"
+        value === "experimental" ||
+        value === "custom"
       )
         setSection(value);
     },
@@ -793,9 +827,9 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         class="server-settings-modal-shell"
         page={props.page}
         open={props.open}
-        title={t(sections[section()].title)}
+        title={sectionTitle(section())}
         crumb={crumbDetail()}
-        description={t(sections[section()].description)}
+        description={sectionDescription(section())}
         contentKey={`${props.server.id}:${section()}`}
         restoreFocusTarget={props.restoreFocusTarget}
         onContentElement={(element) => setModalElement(element)}
@@ -876,7 +910,7 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
                       </Show>
                       <Tabs.Trigger class="settings-modal-nav-item" value={item.value}>
                         <Icon aria-hidden="true" />
-                        <span>{t(sections[item.value].title)}</span>
+                        <span>{sectionTitle(item.value)}</span>
                       </Tabs.Trigger>
                     </>
                   );
@@ -1182,6 +1216,13 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
               </ItemGroup>
             </SettingsSection>
           </Tabs.Content>
+        </Show>
+        <Show when={customLanOptions()}>
+          {(options) => (
+            <Tabs.Content value="custom" class="settings-modal-tab-panel server-settings-panel" data-tab="custom">
+              <ServerCustomTab {...options()} serverId={props.server.id} local={local()} disabled={Boolean(busy())} />
+            </Tabs.Content>
+          )}
         </Show>
       </SettingsDialogShell>
 

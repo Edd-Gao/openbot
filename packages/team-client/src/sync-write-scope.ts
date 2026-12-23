@@ -63,6 +63,7 @@ import { CONTEXT_COMPACTION_SIZES_ROUTES } from "@openbot/contracts/team-protoco
 import { CONVERSATION_FILE_SEARCH_ROUTES } from "@openbot/contracts/team-protocol/conversation-file-search-v1";
 import { CRM_ROUTES } from "@openbot/contracts/team-protocol/crm-v1";
 import { CUSTOM_AGENTS_ROUTES } from "@openbot/contracts/team-protocol/custom-agents-v1";
+import { CUSTOM_LAN_SETTINGS_ROUTES } from "@openbot/contracts/team-protocol/custom-lan-settings-v1";
 import { CUSTOM_PROVIDER_EDIT_ROUTES } from "@openbot/contracts/team-protocol/custom-provider-edit-v1";
 import { CUSTOM_PROVIDER_HARNESS_CHOICE_ROUTES } from "@openbot/contracts/team-protocol/custom-provider-harness-choice-v1";
 import { CUSTOM_PROVIDER_HARNESS_ROUTES } from "@openbot/contracts/team-protocol/custom-provider-harness-v1";
@@ -217,6 +218,8 @@ const PASSIVE_READ_POSTS: readonly string[] = [
   CONTEXT_COMPACTION_SIZES_ROUTES.settings,
   CACHE_EXPIRY_COMPACTION_ROUTES.settings,
   BACKGROUND_COMPACTION_ROUTES.settings,
+  CUSTOM_LAN_SETTINGS_ROUTES.preferredLanGet,
+  CUSTOM_LAN_SETTINGS_ROUTES.smallPaymentGet,
   PROMPT_SUGGESTION_ROUTES.settings,
   MEDIA_APPROVAL_CREDITS_ROUTES.settings,
   GOOGLE_APPS_USAGE_ROUTES.usage,

@@ -627,6 +627,7 @@ function ServerSettings() {
   const windowPage = useWindowPage();
   const usageRows = usePlanLimitRows();
   const platform = usePlatform();
+  const { listMobileConnectedDevices } = useAuth();
   const {
     servers,
     activeServer,
@@ -1200,6 +1201,10 @@ function ServerSettings() {
           vault={vault()}
           crm={desktopCrmHost(server().id)}
           email={desktopEmailHost(server().id)}
+          customLan={{
+            listAgents: () => appPort().agent.listAgents(server().id),
+            listDevices: () => listMobileConnectedDevices(server().id),
+          }}
         />
       )}
     </Show>

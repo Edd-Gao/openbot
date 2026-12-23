@@ -36,6 +36,11 @@ import type { MailboxSync } from "./mailbox-sync";
 import type { ProviderRuntime } from "./provider-runtime";
 import { quietTeammateTurnDelivery } from "./routine-quiet-runs";
 import type { RoutineScheduler } from "./routine-scheduler";
+import {
+  evaluateSmallPaymentTurnNote,
+  type SmallPaymentDeliveryContext,
+  type SmallPaymentPolicyRuntimeSnapshot,
+} from "./small-payment-policy";
 import { providerForAgent } from "./thread-items";
 
 export interface QueueControlsHooks {
@@ -47,6 +52,11 @@ export interface QueueControlsHooks {
   sendsVoiceAudio(provider: string): boolean;
   sharedComputers(memberId: string | undefined): readonly ClientComputerInfo[];
   senderRole(memberId: string | undefined): TeamRole | null;
+  isTrustedOwner?(memberId: string | undefined): boolean;
+  externalChat?(deliveryId: string): boolean;
+  smallPaymentPolicy?: () => SmallPaymentPolicyRuntimeSnapshot;
+  sessionHasSmallPaymentPolicy?(externalThreadId: string): boolean;
+  sessionSmallPaymentFingerprint?(externalThreadId: string): string | null;
   closedQuestions(deliveryId: string): readonly string[];
   chatGuidance: ChatGuidance;
   routineRunsTurn(agent: AgentSummary, threadId: string | null, turnId: string): boolean;
@@ -333,6 +343,33 @@ export class QueueControls {
         publicThreadId !== null &&
         this.#hooks.asksUserInTurn(agent.id, publicThreadId, turnId, context.delivery.messageId)
       );
+    const smallPaymentTurnNote = (() => {
+      const latestSnapshot = this.#hooks.smallPaymentPolicy?.();
+      if (!latestSnapshot) return null;
+      const allTurnItems = [...turnDeliveries, context];
+      const deliveries: SmallPaymentDeliveryContext[] = allTurnItems.map((item) => {
+        const sender = this.#mailbox.senderMember(item.delivery.messageId);
+        const trustedOwner = this.#hooks.isTrustedOwner
+          ? this.#hooks.isTrustedOwner(sender?.id)
+          : sender !== undefined && this.#hooks.senderRole(sender.id) === "owner";
+        return {
+          senderKind: item.delivery.sender.kind,
+          trustedOwner,
+          externalChat: this.#hooks.externalChat?.(item.delivery.id) === true,
+          channelId: item.channelId ?? null,
+          isReminder: this.#mailbox.isReminderDelivery(item.delivery.id),
+          isLiveVoice: this.#hooks.liveVoiceRelayed(item.delivery.id) !== null,
+        };
+      });
+      return evaluateSmallPaymentTurnNote(latestSnapshot.policy, {
+        agentId: agent.id,
+        deliveries,
+        isSideThread: routineTurn || (publicThreadId !== null && publicThreadId !== agent.threadId),
+        sessionHadSmallPaymentPolicy: this.#hooks.sessionHasSmallPaymentPolicy?.(session) === true,
+        sessionPolicyFingerprint: this.#hooks.sessionSmallPaymentFingerprint?.(session) ?? null,
+        currentPolicyFingerprint: latestSnapshot.fingerprint,
+      });
+    })();
     yield* client
       .request(
         "turn/steer",
@@ -384,6 +421,8 @@ export class QueueControls {
               sharedComputers: this.#hooks.sharedComputers(this.#mailbox.senderMember(context.delivery.messageId)?.id),
               sender: this.#mailbox.senderMember(context.delivery.messageId),
               senderRole: this.#hooks.senderRole(this.#mailbox.senderMember(context.delivery.messageId)?.id),
+              externalChat: this.#hooks.externalChat?.(input.deliveryId) === true,
+              smallPaymentTurnNote,
               closedQuestions: this.#hooks.closedQuestions(input.deliveryId),
               chatGuidance: !routineTurn && publicThreadId === agent.threadId ? this.#hooks.chatGuidance : undefined,
               steerFramedAsUser: provider === "claude",

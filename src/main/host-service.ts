@@ -111,6 +111,7 @@ import {
 import { RemoteWorkflowError, remoteDecode } from "./remote-service-effects";
 import { memberAuditChanges, memberAuditName, type ServerAuditStore } from "./server-audit-store";
 import { OWNER_PIN_KEY, type SidebarPinStore } from "./sidebar-pin-store";
+import type { RemoteDesktopLanPolicy } from "./sunshine-moonlight-runtime";
 import type {
   TeamApiAgentNotificationLevels,
   TeamApiNotificationRules,
@@ -246,6 +247,8 @@ interface HostServiceOptions {
   remoteDesktopScreenLocked?: () => boolean;
   wakeRemoteDesktopScreen?: () => void;
   getRemoteDesktopIceServers?: () => Effect.Effect<RemoteDesktopIceServer[], RemoteWorkflowError>;
+  getRemoteDesktopLanPolicy?: () => RemoteDesktopLanPolicy | null;
+  resolveRemoteDesktopLanPolicy?: (policy: RemoteDesktopLanPolicy) => Effect.Effect<RemoteDesktopLanPolicy>;
   writeRemoteDesktopClipboard?: (text: string) => void;
   remoteControlPolicy?: RemoteControlPolicyStore;
   askRemoteControl?: (memberName: string) => Effect.Effect<boolean, RemoteWorkflowError>;
@@ -257,6 +260,8 @@ interface HostServiceOptions {
   preferredSignalHome?: () => string | null;
   signalHomeAnswers?: (home: string) => Effect.Effect<boolean>;
   signalUrlAnswers?: (signalUrl: string) => Effect.Effect<boolean>;
+  preferredLanAddresses?: () => readonly string[];
+  preferredLanOnly?: () => boolean;
   registerRemoteHost?: (input: {
     hostId: string;
     name: string;
@@ -402,6 +407,8 @@ export class HostService extends EventEmitter<HostEvents> {
       getIceServers:
         options.getRemoteDesktopIceServers ??
         (() => Effect.fail(new RemoteWorkflowError({ cause: new Error(sourceText("error.host.iceServersMissing")) }))),
+      ...(options.getRemoteDesktopLanPolicy ? { getLanPolicy: options.getRemoteDesktopLanPolicy } : {}),
+      ...(options.resolveRemoteDesktopLanPolicy ? { resolveLanPolicy: options.resolveRemoteDesktopLanPolicy } : {}),
       ...(options.createRemoteDesktopRuntime ? { createRuntime: options.createRemoteDesktopRuntime } : {}),
       ...(options.writeRemoteDesktopClipboard ? { writeClipboard: options.writeRemoteDesktopClipboard } : {}),
       ...(logDirectory
@@ -693,20 +700,23 @@ export class HostService extends EventEmitter<HostEvents> {
           ...(options.preferredSignalHome ? { preferredSignalHome: options.preferredSignalHome } : {}),
           ...(options.signalHomeAnswers ? { signalHomeAnswers: options.signalHomeAnswers } : {}),
           ...(options.signalUrlAnswers ? { signalUrlAnswers: options.signalUrlAnswers } : {}),
+          ...(options.preferredLanAddresses ? { preferredLanAddresses: options.preferredLanAddresses } : {}),
+          ...(options.preferredLanOnly ? { preferredLanOnly: options.preferredLanOnly } : {}),
         })
       : null;
   }
 
   readonly applyNetworkRoute = Effect.fn("HostService.applyNetworkRoute")(function* (this: HostService) {
+    yield* this.#remoteScreen.closeAllSessions();
     if (this.#webrtcGateway) yield* this.#webrtcGateway.applyNetworkRoute();
   }).bind(this);
 
   signalHome(): string | null {
-    return this.#webRtcOnline ? (this.#webrtcGateway?.signalHome() ?? null) : null;
+    return this.localServerPublished() ? (this.#webrtcGateway?.signalHome() ?? null) : null;
   }
 
   localServerPublished(): boolean {
-    return this.#webRtcOnline;
+    return this.#webRtcOnline && this.#status.phase !== "error" && this.#webrtcGateway?.isPublished() === true;
   }
 
   followSignalHome(): Effect.Effect<void> {
@@ -721,6 +731,10 @@ export class HostService extends EventEmitter<HostEvents> {
 
   phase(): HostStatus["phase"] {
     return this.#status.phase;
+  }
+
+  getIncomingConnections() {
+    return this.#webrtcGateway?.getIncomingConnections() ?? [];
   }
 
   getStatus(): HostStatus {
@@ -1157,7 +1171,7 @@ export class HostService extends EventEmitter<HostEvents> {
     const optionalListRemoteMembers = this.#options.listRemoteMembers;
     if (!this.#options.store.configured)
       return yield* new RemoteWorkflowError({ cause: new Error(sourceText("error.host.nameBeforePublish")) });
-    if ((this.#status.phase === "online" && this.#webRtcOnline) || this.#status.phase === "starting") {
+    if ((this.#status.phase === "online" && this.localServerPublished()) || this.#status.phase === "starting") {
       return this.getStatus();
     }
     if (this.#status.phase === "stopping") return this.getStatus();
@@ -1287,7 +1301,7 @@ export class HostService extends EventEmitter<HostEvents> {
       if (!gateway || !issueTicket || !identity || apiPort === null)
         return yield* new RemoteWorkflowError({ cause: new Error(sourceText("error.host.webRtcNotConfigured")) });
       if (this.#webRtcOnline) {
-        if (this.#status.phase !== "error") return;
+        if (this.localServerPublished()) return;
         this.#webRtcOnline = false;
         yield* gateway.stop();
       }
@@ -2229,6 +2243,30 @@ export class HostService extends EventEmitter<HostEvents> {
     if (!this.#options.store.configured) return null;
     const member = this.#options.store.getMember(personId);
     return member && !member.disabled ? member.role : null;
+  }
+
+  isTrustedOwnerPerson(personId: string | undefined): boolean {
+    if (!personId || personId === SIGNED_OUT_CHANNEL_MEMBER_ID) return false;
+    if (this.#options.store.configured) {
+      const member = this.#options.store.getMember(personId);
+      if (member) return !member.disabled && member.role === "owner";
+      if (this.#options.passwordOwner === true) {
+        const ownerId = this.#options.store.getOwnerMemberId();
+        const owner = ownerId ? this.#options.store.getMember(ownerId) : null;
+        if (!owner || owner.disabled) return false;
+        try {
+          return personId === `local-user:${this.#options.getSignedInUser().id}`;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+    try {
+      return personId === `local-user:${this.#options.getSignedInUser().id}`;
+    } catch {
+      return false;
+    }
   }
 
   personCanAdminister(personId: string): boolean {
