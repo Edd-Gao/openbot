@@ -1,0 +1,73 @@
+name: Attach a reviewed LAN candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Reviewed candidate platform
+        type: choice
+        options: [macos, linux]
+        required: true
+      source_sha:
+        description: Full reviewed SHA of the selected LAN branch
+        required: true
+        type: string
+      run_id:
+        description: Successful candidate run ID
+        required: true
+        type: string
+      receipt_sha256:
+        description: Reviewed SHA-256 of the platform checksum file
+        required: true
+        type: string
+      destination:
+        description: Use supplement-public only with explicit public upload approval
+        type: choice
+        options: [draft, supplement-public]
+        required: true
+
+permissions: {}
+
+jobs:
+  attach:
+    if: github.repository == 'Edd-Gao/openbot' && startsWith(github.ref, 'refs/heads/personal/preferred-lan-addresses-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: lan-release-review
+    concurrency:
+      group: lan-release-${{ github.ref }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      contents: write
+    env:
+      PLATFORM: ${{ inputs.platform }}
+      BUILD_SOURCE_SHA: ${{ github.sha }}
+      EXPECTED_SHA: ${{ inputs.source_sha }}
+      CANDIDATE_RUN: ${{ inputs.run_id }}
+      RECEIPT_SHA256: ${{ inputs.receipt_sha256 }}
+      DESTINATION: ${{ inputs.destination }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify source and candidate run
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lan_release.py select
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: ${{ steps.candidate.outputs.name }}
+          path: candidate
+
+      - name: Attach verified files without replacement
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lan_release.py attach

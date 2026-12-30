@@ -326,6 +326,15 @@ function buildMoonlight(source: string): void {
     env: moonlightCargoEnvironment(),
     stdio: "inherit",
   });
+  if (platform === "linux" && process.env.OPENBOT_TEST_LAN_IP) {
+    const test = "strict_host_connects_on_the_listed_interface";
+    const result = execFileSync(
+      "cargo",
+      ["test", "--locked", "--release", "-p", "streamer", test, "--", "--ignored", "--nocapture"],
+      { cwd: source, env: moonlightCargoEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+    );
+    if (!result.includes("test result: ok. 1 passed")) throw new Error(`Missing LAN test result for ${test}.`);
+  }
 }
 
 async function bundleMoonlightViewer(dist: string): Promise<void> {

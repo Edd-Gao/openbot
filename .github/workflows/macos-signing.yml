@@ -1,0 +1,159 @@
+name: LAN macOS candidate
+
+on:
+  push:
+    branches: [personal/preferred-lan-addresses-*]
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit SHA of the selected LAN branch
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: lan-macos-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  build:
+    if: github.repository == 'Edd-Gao/openbot' && startsWith(github.ref, 'refs/heads/personal/preferred-lan-addresses-')
+    runs-on: macos-15
+    timeout-minutes: 120
+    environment: macos-signing
+    permissions:
+      contents: read
+    env:
+      BUILD_SOURCE_SHA: ${{ github.sha }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check the source
+        env:
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+        run: python3 scripts/lan_release.py source
+
+      - uses: ./.github/actions/setup-bun
+
+      - name: Check the LAN patch
+        run: |
+          bun run lint
+          bun run i18n:check
+          bun run desktop:typecheck
+          bun run test:desktop -- \
+            src/main/remote-screen-lan-policy.test.ts \
+            src/main/custom-lan-settings-control.test.ts \
+            src/renderer/src/features/servers/ServerCustomTab.test.tsx \
+            src/renderer/src/features/settings/SettingsPreferredLanAddresses.test.tsx \
+            src/renderer/src/features/team/team-webrtc-preferred-lan.test.ts
+
+      - name: Install provider runtimes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bun run install:codex-runtime
+          bun run install:claude-runtime
+          bun run install:grok-runtime
+
+      - name: Install remote desktop build dependencies
+        run: |
+          brew install cmake ninja node pkgconf icu4c@78 miniupnpc openssl@3 opus
+          if brew list openssl@4 >/dev/null 2>&1; then brew unlink openssl@4; fi
+          brew link --force --overwrite openssl@3
+
+      - name: Build and test the LAN remote desktop runtime
+        env:
+          CMAKE_GENERATOR: Ninja
+        run: |
+          echo 'set(BOOST_LOCALE_ENABLE_ICU OFF CACHE BOOL "Use bundled backends")' > "$RUNNER_TEMP/lan.cmake"
+          CMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/lan.cmake" bun run build:remote-desktop-runtime
+          bun run verify:remote-desktop-runtime
+          bun run test:remote-desktop-runtime
+
+      - name: Build the application
+        run: |
+          bun run prepare:cua-driver
+          bun run voice:prepare-runtime
+          bun run build
+          bun run verify:preload
+
+      - name: Sign and notarize the application
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          [[ "$(uname -m)" == arm64 && "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+          for key in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD; do
+            test -n "${!key}"
+          done
+          entitlements="$RUNNER_TEMP/openbot-fork-entitlements.plist"
+          cp build/entitlements.mac.plist "$entitlements"
+          /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.associated-domains' "$entitlements"
+          /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.team-identifier' "$entitlements"
+          plutil -lint "$entitlements"
+          bun x electron-builder --mac --arm64 --publish never \
+            --config.publish.owner=Edd-Gao --config.extraMetadata.buildSourceSha="$BUILD_SOURCE_SHA" \
+            --config.forceCodeSigning=true \
+            --config.mac.entitlements="$entitlements" \
+            --config.mac.extendInfo.ElectronTeamID="$APPLE_TEAM_ID"
+
+      - name: Verify signature, notarization, and update files
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          app="dist/mac-arm64/OpenBot.app"
+          contents="$app/Contents"
+          runtime="$contents/Resources/remote-desktop-runtime/darwin/arm64"
+          test "$(lipo -archs "$contents/MacOS/OpenBot")" = arm64
+          test "$(plutil -extract ElectronTeamID raw "$contents/Info.plist")" = "$APPLE_TEAM_ID"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -d --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
+          codesign -d --verbose=4 "$app" 2>&1 | grep -F 'Authority=Developer ID Application:'
+          codesign --verify --deep --strict --verbose=2 "$runtime/Sunshine.app"
+          codesign --verify --strict --verbose=2 "$runtime/web-server"
+          codesign --verify --strict --verbose=2 "$runtime/streamer"
+          verify_provider_signature() {
+            codesign --verify --strict "$1"
+            codesign -d --verbose=4 "$1" 2>&1 | grep -Fx "TeamIdentifier=$2"
+          }
+          verify_provider_signature build/codex/mac/arm64/bin/codex 2DC432GLL2
+          verify_provider_signature build/claude/mac/arm64/bin/claude Q6L2SF6YDW
+          verify_provider_signature build/grok/mac/arm64/bin/grok 5Y6N3AJ54S
+          spctl --assess --type execute --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          test "$("$runtime/streamer" --openbot-lan-policy-version)" = 1
+          cmp build/remote-desktop-runtime/source-manifest.json "$contents/Resources/remote-desktop-runtime/source-manifest.json"
+          bash scripts/check-lan-update.sh "$contents/Resources" mac "OpenBot-$VERSION-arm64.zip"
+          bun run verify:package "$app" "$APPLE_TEAM_ID"
+          bun run verify:update-artifacts macos
+          hdiutil verify "dist/OpenBot-$VERSION-arm64.dmg"
+          unzip -tq "dist/OpenBot-$VERSION-arm64.zip"
+
+      - name: Test the upgrade from the previous upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun scripts/release-upgrade-e2e.ts macos
+
+      - name: Record verified files
+        run: python3 scripts/lan_release.py record macos
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: lan-macos-${{ github.sha }}-${{ github.run_attempt }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14

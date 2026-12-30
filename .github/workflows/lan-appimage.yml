@@ -1,0 +1,156 @@
+name: LAN Linux candidate
+
+on:
+  push:
+    branches: [personal/preferred-lan-addresses-*]
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit SHA of the selected LAN branch
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: lan-linux-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  build:
+    if: github.repository == 'Edd-Gao/openbot' && startsWith(github.ref, 'refs/heads/personal/preferred-lan-addresses-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      BUILD_SOURCE_SHA: ${{ github.sha }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check the source
+        env:
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+        run: python3 scripts/lan_release.py source
+
+      - uses: ./.github/actions/setup-bun
+
+      - name: Install Linux build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes \
+            cmake gcc-14 g++-14 ninja-build pkg-config clang libclang-dev \
+            libcap-dev libcurl4-openssl-dev libdrm-dev libevdev-dev libgbm-dev \
+            libminiupnpc-dev libnuma-dev libopus-dev libpulse-dev libssl-dev \
+            libsystemd-dev systemd-dev libudev-dev libva-dev libwayland-dev \
+            libx11-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb1-dev \
+            libxfixes-dev libxrandr-dev libxtst-dev python3-jinja2 \
+            python3-setuptools xvfb xauth libxtst6 apparmor fuse3
+
+      - name: Check the LAN patch
+        run: |
+          bun run lint
+          bun run i18n:check
+          bun run desktop:typecheck
+          bun run test:desktop -- \
+            src/main/remote-screen-lan-policy.test.ts \
+            src/main/custom-lan-settings-control.test.ts \
+            src/renderer/src/features/servers/ServerCustomTab.test.tsx \
+            src/renderer/src/features/settings/SettingsPreferredLanAddresses.test.tsx \
+            src/renderer/src/features/team/team-webrtc-preferred-lan.test.ts
+
+      - name: Install provider runtimes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bun run install:codex-runtime
+          bun run install:claude-runtime
+          bun run install:grok-runtime
+
+      - name: Build and test the patched native runtime
+        env:
+          CC: gcc-14
+          CXX: g++-14
+          CMAKE_GENERATOR: Ninja
+          OPENSSL_NO_VENDOR: "1"
+          OPENSSL_STATIC: "1"
+          OPENSSL_INCLUDE: /usr/include
+          OPENSSL_LIB_DIR: /usr/lib/x86_64-linux-gnu
+        run: |
+          lan_ip=$(ip -o -4 address show scope global | awk '$4 ~ /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/ && !found {split($4, a, "/"); print a[1]; found=1}')
+          test -n "$lan_ip"
+          OPENBOT_TEST_LAN_IP="$lan_ip" bun run build:remote-desktop-runtime
+          bun run verify:remote-desktop-runtime --linux
+          xvfb-run -a bun run test:remote-desktop-runtime
+
+      - name: Build the AppImage with fork updates
+        run: |
+          bun run voice:prepare-runtime
+          bun scripts/install-cua-driver.ts linux x64
+          bun run build
+          bun run verify:preload
+          bun x electron-builder --linux AppImage --x64 --publish never --config.publish.owner=Edd-Gao --config.extraMetadata.buildSourceSha="$BUILD_SOURCE_SHA"
+
+      - name: Verify the extracted AppImage and update metadata
+        run: |
+          image="OpenBot-$VERSION-x86_64.AppImage"
+          extract=$(mktemp -d)
+          cd "$extract"
+          "$GITHUB_WORKSPACE/dist/$image" --appimage-extract > /dev/null
+          app="$extract/squashfs-root"
+          cd "$GITHUB_WORKSPACE"
+          runtime="$app/resources/remote-desktop-runtime/linux/x64"
+          cmp build/remote-desktop-runtime/linux/x64/streamer "$runtime/streamer"
+          test "$("$runtime/streamer" --openbot-lan-policy-version)" = 1
+          bash scripts/check-lan-update.sh "$app/resources" linux "$image"
+          bun run verify:update-artifacts linux
+
+          sudo chown root:root "$app/chrome-sandbox"
+          sudo chmod 4755 "$app/chrome-sandbox"
+          sudo tee /etc/apparmor.d/openbot-lan-ci > /dev/null <<PROFILE
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile openbot-lan-ci "$app/openbot" flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          sudo apparmor_parser -r /etc/apparmor.d/openbot-lan-ci
+          APPIMAGE="$GITHUB_WORKSPACE/dist/$image" xvfb-run -a bun run verify:package:linux "$app" --require-update-metadata
+          readelf --program-headers "dist/$image" > "$extract/headers"
+          if grep -Fq 'program interpreter' "$extract/headers"; then exit 1; fi
+          "dist/$image" --appimage-mount > "$extract/mount" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            if [[ -s "$extract/mount" ]]; then break; fi
+            sleep 1
+          done
+          mountpoint=$(head -n 1 "$extract/mount")
+          test -n "$mountpoint"
+          test -x "$mountpoint/openbot"
+
+      - name: Test the upgrade from the previous upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo install -m 0644 build/linux/openbot.apparmor /etc/apparmor.d/openbot
+          sudo apparmor_parser -r /etc/apparmor.d/openbot
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/OpenBot
+          xvfb-run -a bun scripts/release-upgrade-e2e.ts linux
+
+      - name: Record verified files
+        run: python3 scripts/lan_release.py record linux
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: lan-linux-${{ github.sha }}-${{ github.run_attempt }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14
