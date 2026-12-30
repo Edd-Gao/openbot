@@ -17,7 +17,7 @@ jobs:
     steps:
       - name: Verify macOS runner starts
         run: uname -s && xcodebuild -version
-      - name: Check signing input presence without printing values
+      - name: Check signing input metadata without printing values
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -26,8 +26,22 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import os,sys
+          import os,sys,re,base64
           names=['APPLE_TEAM_ID','APPLE_ID','APPLE_APP_SPECIFIC_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD']
-          for name in names: print(name + ': ' + ('present' if os.environ.get(name) else 'missing'))
-          sys.exit(0 if all(os.environ.get(name) for name in names) else 1)
+          vals={name:os.environ.get(name,'') for name in names}
+          for name in names: print(name + ': ' + ('present' if vals[name] else 'missing'))
+          checks={
+            'APPLE_TEAM_ID': bool(re.fullmatch(r'[A-Z0-9]{10}',vals['APPLE_TEAM_ID'])),
+            'APPLE_ID': bool(re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',vals['APPLE_ID'])),
+            'APPLE_APP_SPECIFIC_PASSWORD': bool(re.fullmatch(r'(?:[A-Za-z0-9]{4}-){3}[A-Za-z0-9]{4}|[A-Za-z0-9]{16}',vals['APPLE_APP_SPECIFIC_PASSWORD'])),
+            'CSC_KEY_PASSWORD': bool(vals['CSC_KEY_PASSWORD']),
+          }
+          try:
+            cert=base64.b64decode(vals['CSC_LINK'],validate=True)
+            checks['CSC_LINK']=len(cert)>100 and cert[0]==0x30
+          except Exception:
+            checks['CSC_LINK']=vals['CSC_LINK'].startswith(('https://','file://')) or vals['CSC_LINK'].startswith('/')
+          for name in names: print(name + ' metadata: ' + ('valid' if checks[name] else 'missing_or_unrecognized_format'))
+          print('Metadata only; signing/notarization validity requires the candidate build.')
+          sys.exit(0 if all(checks.values()) else 1)
           PY
