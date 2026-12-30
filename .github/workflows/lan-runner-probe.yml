@@ -10,7 +10,16 @@ jobs:
     steps:
       - name: Verify Linux runner starts
         run: uname -s && node --version
+  macos-runner:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - name: Verify unprivileged macOS runner starts
+        run: uname -s && xcodebuild -version
   macos:
+    # Environment protection rejected this probe branch. Do not retry secret access
+    # until a maintainer explicitly allows this branch.
+    if: false
     runs-on: macos-15
     timeout-minutes: 5
     environment: macos-signing
