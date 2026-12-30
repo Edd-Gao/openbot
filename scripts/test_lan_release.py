@@ -67,11 +67,23 @@ class ReleaseTest(unittest.TestCase):
         lan.attach(VERSION, SHA, BRANCH, hashes, mode)
 
     def test_resume(self):
-        hashes = self.record("macos")
+        hashes = self.record()
         self.attach(hashes)
-        self.assertEqual(self.uploads[-1], "latest-mac.yml")
+        self.assertEqual(self.uploads[-1], "latest-linux.yml")
         self.attach(hashes)
         self.assertCountEqual(self.uploads, hashes)
+
+    def test_reject_mac_candidate(self):
+        with self.assertRaisesRegex(ValueError, "Only Linux"):
+            lan.candidate("macos", VERSION, SHA, True)
+        self.run_data["path"] = ".github/workflows/macos-signing.yml"
+        for platform in ("linux", "macos"):
+            with self.assertRaises(ValueError):
+                lan.select(platform, SHA, BRANCH)
+        with self.assertRaisesRegex(ValueError, "exact Linux"):
+            self.attach({**self.record(), "latest-mac.yml": "a" * 64})
+        self.assertFalse(self.created)
+        self.assertFalse(self.uploads)
 
     def test_public_supplement(self):
         hashes = self.record()

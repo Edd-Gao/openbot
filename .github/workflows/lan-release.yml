@@ -1,13 +1,8 @@
-name: Attach a reviewed LAN candidate
+name: Attach a reviewed Linux LAN candidate
 
 on:
   workflow_dispatch:
     inputs:
-      platform:
-        description: Reviewed candidate platform
-        type: choice
-        options: [macos, linux]
-        required: true
       source_sha:
         description: Full reviewed SHA of the selected LAN branch
         required: true
@@ -17,7 +12,7 @@ on:
         required: true
         type: string
       receipt_sha256:
-        description: Reviewed SHA-256 of the platform checksum file
+        description: Reviewed SHA-256 of the Linux checksum file
         required: true
         type: string
       destination:
@@ -42,7 +37,7 @@ jobs:
       actions: read
       contents: write
     env:
-      PLATFORM: ${{ inputs.platform }}
+      PLATFORM: linux
       BUILD_SOURCE_SHA: ${{ github.sha }}
       EXPECTED_SHA: ${{ inputs.source_sha }}
       CANDIDATE_RUN: ${{ inputs.run_id }}

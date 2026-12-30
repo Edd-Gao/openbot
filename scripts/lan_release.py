@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 REPO = "Edd-Gao/openbot"
-WORKFLOWS = {"linux": "lan-appimage", "macos": "macos-signing"}
 CANDIDATE = Path("candidate")
 
 
@@ -35,12 +34,8 @@ def source():
 
 
 def filenames(platform, version):
-    base = f"OpenBot-{version}-arm64"
-    return {
-        "linux": [f"OpenBot-{version}-x86_64.AppImage", "latest-linux.yml"],
-        "macos": [base + ext for ext in (".dmg", ".dmg.blockmap", ".zip", ".zip.blockmap")]
-        + ["latest-mac.yml"],
-    }[platform]
+    require(platform == "linux", "Only Linux candidates are supported")
+    return [f"OpenBot-{version}-x86_64.AppImage", "latest-linux.yml"]
 
 
 def digest(path):
@@ -89,12 +84,13 @@ def pages(path):
 
 
 def select(platform, sha, branch):
+    require(platform == "linux", "Only Linux candidates are supported")
     run_id = os.environ["CANDIDATE_RUN"]
     require(re.fullmatch("[1-9][0-9]*", run_id), "Invalid candidate run")
     run = api("actions/runs/" + run_id)
     require(run["head_repository"]["full_name"] == REPO and run["head_sha"] == sha
             and run["head_branch"] == branch and run["event"] in ("push", "workflow_dispatch")
-            and run["path"] == f".github/workflows/{WORKFLOWS[platform]}.yml"
+            and run["path"] == ".github/workflows/lan-appimage.yml"
             and run["status"] == "completed" and run["conclusion"] == "success",
             "Wrong or unsuccessful platform run")
     return f"lan-{platform}-{sha}-{run['run_attempt']}"
@@ -128,6 +124,8 @@ def verify_asset(asset, expected):
 
 
 def attach(version, sha, branch, hashes, destination):
+    require(set(hashes) == {"source-linux.txt", "SHA256SUMS-linux.txt", *filenames("linux", version)},
+            "Expected the exact Linux candidate files")
     require(destination in ("draft", "supplement-public"), "Invalid destination")
     public = destination == "supplement-public"
     tag = "lan-v" + version
