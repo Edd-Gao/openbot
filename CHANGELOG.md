@@ -6,6 +6,13 @@ All notable changes to OpenBot will be documented here. The project follows
 
 ## [Unreleased]
 
+## [0.97.1] - 2026-12-30
+
+### Fixed
+
+- Remove the color wave when you switch servers. This macOS LAN patch is based on upstream
+  v0.97.0 and keeps the existing LAN and optional small-payment limit patches.
+
 ## [0.97.0] - 2026-12-29
 
 ### Added
