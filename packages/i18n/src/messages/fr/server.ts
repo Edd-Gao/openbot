@@ -403,9 +403,6 @@ export const messages = {
     "Les agents Claude et Pi préparent un compactage pendant qu’ils travaillent, pour qu’une longue discussion n’ait pas à l’attendre. Chaque compactage préparé est un appel de modèle de plus.",
   "server.settings.backgroundCompactionLoadFailed":
     "Impossible de charger le réglage de compactage en arrière-plan de ce serveur.",
-  "server.settings.directOnly": "Connexions directes uniquement",
-  "server.settings.directOnlyDescription":
-    "Reconnecter cet ordinateur à ce serveur sans TURN ni TeamRelay. Si la connexion directe échoue, le serveur reste hors ligne.",
   "server.settings.email": "E-mail",
   "server.settings.emailDescription":
     "Affiche la page E-mail à tous les membres et vérifie les nouveaux messages dans les boîtes. Si vous le désactivez, les comptes restent.",

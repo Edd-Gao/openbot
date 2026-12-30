@@ -138,14 +138,3 @@ export function tallyIceCandidates(
 export function iceCandidateTallyText(tally: IceCandidateTally): string {
   return `host ${tally.host}, srflx ${tally.srflx}, prflx ${tally.prflx}, relay ${tally.relay} (private ${tally.private}, Tailscale ${tally.tailscale})`;
 }
-
-const ICE_OBSERVATION =
-  /^(?:local|remote)\.(?:sdp|trickle|queued)\.(?:gathered|sent|received|accepted|rejected|submitted|failed)\.(?:total|reasonMalformed|reasonRelay|reasonType|reasonAddress|reasonPolicy)$/u;
-const ICE_DIMENSION =
-  /^(?:(?:local|remote)\.(?:sdp|trickle|queued)\.(?:gathered|sent|received|accepted|rejected|submitted|failed)|selected\.(?:local|remote))\.(?:host|srflx|prflx|relay|unknownType|udp|tcp|unknownProtocol|ipv4|ipv6|unknownFamily|tailscale|private|virtual|mdns|gua|other)$/u;
-const ICE_EVENT =
-  /^(?:(?:local|remote)\.(?:offer|answer)\.(?:applied|failed)|ice\.(?:new|checking|connected|completed|disconnected|failed|closed)|elapsedMs|statsFailed|pairs|requestsSent|requestsReceived|responsesSent|responsesReceived|selected)$/u;
-
-export function isIceMetricKey(key: string): boolean {
-  return ICE_OBSERVATION.test(key) || ICE_DIMENSION.test(key) || ICE_EVENT.test(key);
-}

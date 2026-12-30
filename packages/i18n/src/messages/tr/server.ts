@@ -397,9 +397,6 @@ export const messages = {
   "server.settings.backgroundCompactionDescription":
     "Claude ve Pi ajanları çalışırken bir sıkıştırma hazırlar, böylece uzun bir sohbet bunu beklemez. Hazırlanan her sıkıştırma bir model çağrısı daha demektir.",
   "server.settings.backgroundCompactionLoadFailed": "Bu sunucunun arka planda sıkıştırma ayarı yüklenemedi.",
-  "server.settings.directOnly": "Yalnızca doğrudan bağlantılar",
-  "server.settings.directOnlyDescription":
-    "Bu bilgisayarı TURN veya TeamRelay olmadan bu sunucuya yeniden bağla. Doğrudan bağlantı başarısız olursa sunucu çevrimdışı kalır.",
   "server.settings.email": "E-posta",
   "server.settings.emailDescription":
     "E-posta sayfasını tüm üyelere gösterin ve posta kutularında yeni postaları denetleyin. Kapattığınızda hesaplar kalır.",

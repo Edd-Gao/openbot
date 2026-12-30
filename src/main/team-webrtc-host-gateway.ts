@@ -653,6 +653,10 @@ export class TeamWebRtcHostGateway {
     if (!this.#peers.has(peerId)) return;
     if (route.status === "selected") this.#incomingRoutes.set(peerId, route);
     else this.#incomingRoutes.delete(peerId);
+    const hostAddress = route.hostAddress && isIP(route.hostAddress) ? route.hostAddress : "unknown";
+    const line = `Incoming WebRTC connection peer=${peerId} status=${route.status} policy=${route.policy} path=${route.path ?? "unknown"} hostAddress=${hostAddress} preferred=${route.preferred ?? "unknown"}`;
+    if (route.status === "selected") logger.info(line);
+    else logger.warn(line);
   };
 
   readonly #onDisconnected = (peerId: string): void => {

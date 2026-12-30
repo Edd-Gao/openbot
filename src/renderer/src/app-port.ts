@@ -75,13 +75,7 @@ export interface AppPort {
   chatLinks: Pick<OpenBotDesktopApi["chatLinks"], "onOpen" | "takePending" | "openInMainWindow">;
   servers: Pick<
     OpenBotDesktopApi["servers"],
-    | "getClientDirectOnly"
-    | "setClientDirectOnly"
-    | "onInvite"
-    | "takePendingInvite"
-    | "getOwnerTransfer"
-    | "startOwnerTransfer"
-    | "cancelOwnerTransfer"
+    "onInvite" | "takePendingInvite" | "getOwnerTransfer" | "startOwnerTransfer" | "cancelOwnerTransfer"
   >;
 }
 

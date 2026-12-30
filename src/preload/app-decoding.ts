@@ -1065,11 +1065,6 @@ export const decodeCreditsState = parsedDecoder(parseCreditsState, "credits stat
 export const decodeCreditRedeemResult = parsedDecoder(parseCreditRedeemResult, "credit redeem response");
 export const decodeCreditActivity = parsedDecoder(parseCreditActivity, "credit activity response");
 export const decodeCreditMediaCatalog = parsedDecoder(parseCreditMediaCatalog, "credit media catalog response");
-export const decodeClientDirectOnly = guardedDecoder(
-  (value: unknown): value is boolean | null => value === null || isBoolean(value),
-  "direct connection setting",
-);
-
 export const decodeLicenseReminderClaim = guardedDecoder(isBoolean, "license reminder claim");
 export const decodeLicenseState = parsedDecoder(parseLicenseState, "license state response");
 export const decodeHostedServer = parsedDecoder(parseHostedServerSummary, "hosted server response");

@@ -407,7 +407,6 @@ export interface ThreadLifecycleOptions {
   computerUseForegroundInput?: boolean;
   responseStyle?: () => ResponseStyle;
   sharedInstructions?: () => HostSharedInstructions;
-  smallPaymentPolicy?: () => SmallPaymentPolicyRuntimeSnapshot;
   memoryReview: () => boolean;
   skillRevision: () => boolean;
   sectionTeammates: (agentId: string) => SectionTeammates | null;
@@ -415,6 +414,7 @@ export interface ThreadLifecycleOptions {
   mcpTaskThread: (threadId: string) => boolean;
   branchThread: (threadId: string) => boolean;
   importedHistory: (threadId: string) => boolean;
+  smallPaymentPolicy?: () => SmallPaymentPolicyRuntimeSnapshot;
   asksFirst?: (agentId: string) => boolean;
 }
 
@@ -518,7 +518,6 @@ export class ThreadLifecycle {
     this.#computerUseForegroundInput = options.computerUseForegroundInput ?? false;
     this.#responseStyle = options.responseStyle ?? (() => DEFAULT_RESPONSE_STYLE);
     this.#sharedInstructions = options.sharedInstructions ?? (() => EMPTY_HOST_SHARED_INSTRUCTIONS);
-    this.#smallPaymentPolicy = options.smallPaymentPolicy;
     this.#memoryReview = options.memoryReview;
     this.#skillRevision = options.skillRevision;
     this.#sectionTeammates = options.sectionTeammates;
@@ -526,6 +525,7 @@ export class ThreadLifecycle {
     this.#mcpTaskThread = options.mcpTaskThread;
     this.#branchThread = options.branchThread;
     this.#importedHistory = options.importedHistory;
+    this.#smallPaymentPolicy = options.smallPaymentPolicy;
     this.#asksFirst = options.asksFirst ?? (() => false);
   }
 
@@ -2478,7 +2478,7 @@ export class ThreadLifecycle {
     owner: AgentSummary,
     client: AgentClient,
     externalThreadId: string,
-    smallPaymentSnapshot = this.#smallPaymentPolicy?.() ?? null,
+    smallPaymentSnapshot?: SmallPaymentPolicyRuntimeSnapshot | null,
   ): Effect.fn.Return<{ mcpServers: readonly McpServerConfig[]; params: DynamicRecord }, ThreadOperationFailed> {
     const publicThreadId = this.#conversation.publicThreadId(owner.id, externalThreadId);
     const agent = this.withThreadFolders(owner, publicThreadId);

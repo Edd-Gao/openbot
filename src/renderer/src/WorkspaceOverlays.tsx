@@ -1219,7 +1219,6 @@ function ServerSettings() {
           vault={vault()}
           crm={desktopCrmHost(server().id)}
           email={desktopEmailHost(server().id)}
-          directOnly={appPort().servers}
           customLan={{
             listAgents: () => appPort().agent.listAgents(server().id),
             listDevices: () => listMobileConnectedDevices(server().id, runsOnThisComputer(server())),

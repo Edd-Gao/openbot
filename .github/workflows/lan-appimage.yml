@@ -60,6 +60,10 @@ jobs:
           bun run i18n:check
           bun run desktop:typecheck
           bun run test:desktop -- \
+            src/backend/agent/small-payment-policy.test.ts \
+            src/main/team-webrtc-bridge.test.ts \
+            src/main/team-webrtc-host-gateway.test.ts \
+            src/renderer/src/features/team/team-webrtc.test.ts \
             src/main/remote-screen-lan-policy.test.ts \
             src/main/custom-lan-settings-control.test.ts \
             src/renderer/src/features/servers/ServerCustomTab.test.tsx \

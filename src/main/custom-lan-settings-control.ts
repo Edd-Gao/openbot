@@ -53,6 +53,7 @@ export interface CustomLanSettingsControlOptions {
   getIncomingConnections: () => IncomingDeviceConnection[];
   resolveDeviceName?: (sessionId: string) => string | null | undefined;
   isTailscaleConnected?: () => boolean;
+  /** Maximum time to wait for remote client confirmation (/preferred-lan/apply) before rolling back. */
   remoteApplyConfirmTimeoutMs?: number;
   onApplyResult?: (status: PreferredLanApplyStatus) => void;
 }
@@ -65,16 +66,33 @@ export interface StagedPreferredLanUpdateResult {
 export interface CustomLanSettingsControl {
   getPreferredLan(): RemoteNetworkRouteState;
   setPreferredLan(input: PreferredLanHostUpdate): Effect.Effect<RemoteNetworkRouteState, { readonly cause: unknown }>;
+  /**
+   * Step 1 of remote 2-phase update: validates and stages the candidate in memory
+   * ONLY (never writing unconfirmed settings into the active preference store),
+   * and arms a confirmation deadline that discards the candidate if the remote
+   * client never confirms receipt.
+   */
   stageRemotePreferredLan(
     input: PreferredLanHostUpdate,
   ): Effect.Effect<StagedPreferredLanUpdateResult, { readonly cause: unknown }>;
+  /**
+   * Step 2 of remote 2-phase update: invoked by the remote client ONLY after it
+   * received the Step 1 response over WebRTC. Merges the staged candidate onto
+   * the current active preference, persists it, applies the network route, and
+   * rolls back to the active baseline on apply failure.
+   */
   confirmAndApplyRemotePreferredLan(
     version: number,
   ): Effect.Effect<RemoteNetworkRouteState, { readonly cause: unknown }>;
+  /**
+   * Immediately discards a staged remote candidate when its HTTP response stream
+   * closes before completing (interrupted/aborted before client receipt).
+   */
   abortStagedPreferredLan(
     version: number,
     reason: string,
   ): Effect.Effect<RemoteNetworkRouteState, { readonly cause: unknown }>;
+  /** Shared write path for legacy app.setRemoteNetworkRoute IPC (shares the same lock & rollback state). */
   setRemoteNetworkRoute(
     change: RemoteNetworkRouteChange,
   ): Effect.Effect<RemoteNetworkRouteState, { readonly cause: unknown }>;
@@ -151,6 +169,8 @@ export function createCustomLanSettingsControl(options: CustomLanSettingsControl
         reason,
       });
 
+      // Step 1 never writes into options.remoteNetworkRoute, so the active
+      // preference store on disk and in memory is already clean and untouched.
       recordApplyStatus({
         state: "failed",
         version: targetVersion,
@@ -168,6 +188,8 @@ export function createCustomLanSettingsControl(options: CustomLanSettingsControl
   ): Effect.Effect<RemoteNetworkRouteState, { readonly cause: unknown }> {
     return networkChanges.withPermit(
       Effect.gen(function* () {
+        // Always merge from the active, confirmed preference store — never from any
+        // unconfirmed remote candidate staged in memory.
         const activeOnDisk = options.remoteNetworkRoute.get();
         const next = yield* Effect.try({
           try: () => computeNext(activeOnDisk),
@@ -176,6 +198,8 @@ export function createCustomLanSettingsControl(options: CustomLanSettingsControl
         if (next.preferredLanOnly && !next.preferredLanAddresses?.length) {
           return yield* Effect.fail({ cause: new Error("Strict LAN mode requires at least one address.") });
         }
+        // Persist FIRST before cancelling any existing pending remote timer or bumping version,
+        // so a disk write failure leaves any previously staged version's schedule intact.
         const saved = yield* options.remoteNetworkRoute.set(next);
         clearPendingTimer(pendingRemote);
         pendingRemote = null;
@@ -253,6 +277,9 @@ export function createCustomLanSettingsControl(options: CustomLanSettingsControl
       });
       return yield* networkChanges.withPermit(
         Effect.sync(() => {
+          // Stage candidate strictly in memory — NEVER write unconfirmed settings into
+          // options.remoteNetworkRoute so local partial route updates, peer reconnects,
+          // and host restarts only ever see confirmed active settings.
           clearPendingTimer(pendingRemote);
           const targetVersion = ++mutationVersion;
           const timer = setTimeout(() => {

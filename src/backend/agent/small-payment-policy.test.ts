@@ -671,9 +671,7 @@ describe("SmallPaymentPolicy defaults, store, FX cache, and guardrails", () => {
     expect(active.instructions).toContain("USD <= 26.78");
     expect(active.instructions).toContain("/tmp/openbot/small-payment-policy.json");
     expect(active.instructions).toContain("FAIL CLOSED");
-    expect(active.instructions).toContain(
-      "Apply it only when the active <small_payment_auto_approve_policy> below permits the payment.",
-    );
+    expect(active.instructions).toContain("unless an active <small_payment_auto_approve_policy> below applies");
   });
 
   it("fetches and inverts CNY-base public FX payload cleanly", async () => {

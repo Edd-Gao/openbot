@@ -38,7 +38,6 @@ import {
   TRANSPORT_PROGRESS_MIN_BYTES,
 } from "@openbot/team-client/remote-path-watch";
 import { TEAM_RELAY_DELAY_MS, TeamRelay } from "@openbot/team-client/team-relay";
-import { IceMetrics } from "./team-webrtc-metrics";
 import {
   canUseTeamRelay,
   isPreferredLanCandidate,
@@ -71,7 +70,6 @@ export interface BridgeCommand {
   token?: string;
   peer?: "host" | "client";
   iceTransportPolicy?: "all" | "relay";
-  directOnly?: boolean;
   privateNetwork?: boolean;
   preferredLanAddresses?: string[];
   preferredLanOnly?: boolean;
@@ -84,18 +82,6 @@ export interface BridgeCommand {
 }
 
 interface MainBridgeMessage {
-  iceSession?: string;
-  iceStage?:
-    | "failed"
-    | "connected"
-    | "changed"
-    | "applied"
-    | "checking"
-    | "closed"
-    | "error"
-    | "disconnected"
-    | "complete";
-  iceMetrics?: Record<string, number>;
   type: string;
   commandId?: string;
   peerId?: string;
@@ -161,7 +147,6 @@ interface PeerState {
   relayBytes: number;
   iceServers: RTCIceServer[];
   iceTransportPolicy: "all" | "relay";
-  directOnly: boolean;
   privateNetwork: boolean;
   preferredLanAddresses: readonly string[];
   preferredLan: PreferredLanAttempt | null;
@@ -291,10 +276,8 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
       )
         throw new Error("The WebRTC connection command is invalid.");
       const warmSocket = signalWarmups.get(command.peerId)?.finish(command.signalUrl);
-      const directOnly = command.peer === "client" && command.directOnly === true;
-      if (directOnly) knownIceServers.delete(command.peerId);
       const preparedPeer =
-        command.peer === "client" && !directOnly
+        command.peer === "client"
           ? takePreparedPeer(command.peerId, command.signalUrl, command.iceTransportPolicy)
           : null;
       disconnect(command.peerId);
@@ -303,8 +286,7 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         role: command.peer,
         signalUrl: command.signalUrl,
         token: command.token,
-        directOnly,
-        iceTransportPolicy: directOnly ? "all" : command.iceTransportPolicy,
+        iceTransportPolicy: command.iceTransportPolicy,
         privateNetwork: command.peer === "host" && command.privateNetwork === true,
         preferredLanAddresses: command.preferredLanAddresses ?? [],
         preferredLanOnly: command.peer === "host" && command.preferredLanOnly === true,
@@ -321,10 +303,7 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         signalWarmups.get(peerId)?.finish();
         if (Date.now() >= signalRetryAt) signalWarmups.set(peerId, new SignalWarmup(peerId, signalUrl));
       }
-      if (command.directOnly) {
-        knownIceServers.delete(peerId);
-        dropPreparedPeer(peerId);
-      } else if (command.iceTransportPolicy === "all" || command.iceTransportPolicy === "relay")
+      if (command.iceTransportPolicy === "all" || command.iceTransportPolicy === "relay")
         preparePeer(peerId, signalUrl, command.iceTransportPolicy);
     } else if (command.type === "disconnect") {
       disconnect(command.peerId);
@@ -468,7 +447,6 @@ function newPeerState(
     | "signalUrl"
     | "token"
     | "iceTransportPolicy"
-    | "directOnly"
     | "privateNetwork"
     | "waitForHost"
     | "preferredLanAddresses"
@@ -498,7 +476,6 @@ function newPeerState(
     relayBytes: 0,
     iceServers: [],
     iceTransportPolicy: input.iceTransportPolicy,
-    directOnly: input.directOnly,
     privateNetwork: input.privateNetwork,
     preferredLanAddresses: input.preferredLanAddresses,
     preferredLanOnly: input.preferredLanOnly,
@@ -645,7 +622,6 @@ function preparePeer(peerId: string, signalUrl: string, iceTransportPolicy: "all
     signalUrl,
     token: "",
     iceTransportPolicy,
-    directOnly: false,
     privateNetwork: false,
     preferredLanAddresses: [],
     preferredLanOnly: false,
@@ -667,7 +643,7 @@ function preparePeer(peerId: string, signalUrl: string, iceTransportPolicy: "all
   preparedPeers.set(peerId, prepared);
   void serializeSdp(connection, async () => {
     const offer = await connection.createOffer();
-    if (state.peerConnection === connection) await applyDescription(state, connection, "local", offer);
+    if (state.peerConnection === connection) await connection.setLocalDescription(offer);
   }).catch(() => {
     if (preparedPeers.get(peerId) === prepared) dropPreparedPeer(peerId);
   });
@@ -722,7 +698,6 @@ function discardPeerConnection(state: PeerState): void {
   egress?.close();
   if (egress && !state.closed) post({ type: "egress-closed", peerId: state.id });
   const connection = state.peerConnection;
-  if (connection) observe(state, connection, "closed");
   state.preparedOffer = false;
   state.peerConnection = null;
   state.channels = {};
@@ -986,12 +961,11 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
     if (message.connectionId && state.role === "client") {
       if (!state.transport && message.connectionId !== state.connectionId) closeRelay(state);
       state.connectionId = message.connectionId;
-      if (canUseTeamRelay(state) && message.capabilities?.includes(SIGNAL_TEAM_RELAY_CAPABILITY))
-        scheduleRelay(state, message.connectionId);
+      if (message.capabilities?.includes(SIGNAL_TEAM_RELAY_CAPABILITY)) scheduleRelay(state, message.connectionId);
     }
-    state.iceServers = state.directOnly ? [] : message.iceServers;
+    state.iceServers = message.iceServers;
     if (state.preparedOffer && Date.now() - state.preparedIceAt >= ICE_SERVERS_REUSE_MS) discardPeerConnection(state);
-    if (!state.directOnly && state.role === "client" && !state.signalHost)
+    if (state.role === "client" && !state.signalHost)
       knownIceServers.set(state.id, {
         signalUrl: state.signalUrl,
         iceTransportPolicy: state.iceTransportPolicy,
@@ -1159,7 +1133,6 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
   }
   if (message.channel !== "team" || message.connectionId !== state.connectionId || state.transport === "relay") return;
   if (message.type === "offer") {
-    if (state.directOnly) return;
     const connection = state.peerConnection ?? createPeerConnection(state, state.iceServers);
     return negotiate(state, connection, async (current) => {
       const restarting = restartsIce(connection, message.sdp);
@@ -1183,7 +1156,6 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         : state.privateNetwork
           ? privateNetworkSdp(message.sdp)
           : message.sdp;
-      recordRemoteSdp(connection, message.sdp, offerSdp);
       const remote =
         firstOffer && !state.preferredLanOnly && addresses.length > 0 && state.iceTransportPolicy === "all"
           ? splitLanCandidates(offerSdp)
@@ -1209,14 +1181,13 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       if (restartedHostIce.has(connection))
         restartedHostIce.set(connection, iceUfrag(requiredDescriptionSdp(answer)) ?? null);
       localIceOwners.set(connection, current);
-      await applyDescription(state, connection, "local", answer);
+      await connection.setLocalDescription(answer);
       if (!current()) return;
       if (state.signalHost) {
         const iceTransport = connection.sctp?.transport.iceTransport;
         if (iceTransport) {
           iceTransport.onselectedcandidatepairchange = () => {
             if (state.closed || state.peerConnection !== connection || !iceTransport.getSelectedCandidatePair()) return;
-            observe(state, connection, "changed");
             checkIncomingRoute(state, connection);
           };
         }
@@ -1258,22 +1229,14 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         dropConnection(state);
         return;
       }
-      const sdp = state.directOnly ? privateNetworkSdp(message.sdp) : message.sdp;
-      recordRemoteSdp(connection, message.sdp, sdp);
-      if (!(await applyRemoteDescription(state, connection, current, { type: "answer", sdp }))) return;
+      if (!(await applyRemoteDescription(state, connection, current, { type: "answer", sdp: message.sdp }))) return;
       if (current()) countRemoteCandidates(state, sdpCandidateLines(message.sdp));
     });
   } else if (message.type === "ice-candidate") {
     countRemoteCandidates(state, [message.candidate]);
+    if (state.preferredLanOnly || (state.privateNetwork && !isPrivateHostCandidate(message.candidate))) return;
     const connection = state.peerConnection;
     if (!connection) return;
-    const metrics = observations.get(connection);
-    metrics?.candidate("remote", "trickle", "received", message.candidate);
-    const reject =
-      state.preferredLanOnly ||
-      ((state.privateNetwork || state.directOnly) && !isPrivateHostCandidate(message.candidate));
-    metrics?.candidate("remote", "trickle", reject ? "rejected" : "accepted", message.candidate);
-    if (reject) return;
     const candidate = {
       candidate: message.candidate,
       sdpMid: message.sdpMid,
@@ -1291,24 +1254,16 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
   }
 }
 
-function recordRemoteSdp(connection: RTCPeerConnection, original: string, filtered: string) {
-  const accepted = new Set(sdpCandidateLines(filtered));
-  const metrics = observations.get(connection);
-  for (const line of sdpCandidateLines(original)) {
-    metrics?.candidate("remote", "sdp", "received", line);
-    metrics?.candidate("remote", "sdp", accepted.has(line) ? "accepted" : "rejected", line);
-  }
-}
 async function applyRemoteDescription(
   state: PeerState,
   connection: RTCPeerConnection,
   current: () => boolean,
   description: RTCSessionDescriptionInit,
 ): Promise<boolean> {
-  await applyDescription(state, connection, "remote", description);
+  await connection.setRemoteDescription(description);
   if (!current()) return false;
   for (const candidate of takeEarlyIceCandidates(connection)) {
-    await acceptRemoteCandidate(state, connection, candidate, "queued");
+    await acceptRemoteCandidate(state, connection, candidate);
     if (!current()) return false;
   }
   return true;
@@ -1375,7 +1330,7 @@ function acceptRelayGrant(
     state.role === "client"
       ? state
       : [...state.clients.values()].find((peer) => peer.connectionId === message.connectionId);
-  if (!target || !canUseTeamRelay(target) || target.connectionId !== message.connectionId) return false;
+  if (!target || target.connectionId !== message.connectionId) return false;
   try {
     startRelay(target, message.connectionId, message.grant);
   } catch {
@@ -1481,7 +1436,7 @@ async function sendClientOffer(state: PeerState, connectionId: string): Promise<
     const offer = await connection.createOffer();
     if (!current()) return;
     localIceOwners.set(connection, current);
-    await applyDescription(state, connection, "local", offer);
+    await connection.setLocalDescription(offer);
     if (!current()) return;
     sendSignal(state, {
       type: "offer",
@@ -1493,90 +1448,18 @@ async function sendClientOffer(state: PeerState, connectionId: string): Promise<
   });
 }
 
-const observations = new WeakMap<RTCPeerConnection, IceMetrics>();
-function observe(
-  state: PeerState,
-  connection: RTCPeerConnection,
-  iceStage: NonNullable<MainBridgeMessage["iceStage"]>,
-) {
-  const metrics = observations.get(connection);
-  if (!metrics) return;
-  void metrics
-    .snapshot(connection)
-    .then((iceMetrics) =>
-      post({ type: "ice-metrics", side: state.role, iceSession: metrics.sessionId, iceStage, iceMetrics }),
-    )
-    .catch(() => undefined);
-}
-async function applyDescription(
-  state: PeerState,
-  connection: RTCPeerConnection,
-  side: "local" | "remote",
-  description: RTCSessionDescriptionInit,
-) {
-  const metrics = observations.get(connection);
-  const type = description.type === "answer" ? "answer" : "offer";
-  const lines = sdpCandidateLines(description.sdp ?? "");
-  if (side === "local") for (const line of lines) metrics?.candidate(side, "sdp", "gathered", line);
-  try {
-    if (side === "local") await connection.setLocalDescription(description);
-    else await connection.setRemoteDescription(description);
-  } catch (error) {
-    metrics?.description(side, type, "failed");
-    for (const line of lines) metrics?.candidate(side, "sdp", "failed", line);
-    observe(state, connection, "error");
-    throw error;
-  }
-  metrics?.description(side, type, "applied");
-  if (side === "remote") for (const line of lines) metrics?.candidate(side, "sdp", "submitted", line);
-  if (state.role === "client" && connection.sctp?.transport.iceTransport) {
-    const transport = connection.sctp.transport.iceTransport;
-    transport.onselectedcandidatepairchange = () => {
-      if (state.peerConnection === connection) {
-        observe(state, connection, "changed");
-        checkIncomingRoute(state, connection);
-      }
-    };
-  }
-  observe(state, connection, "applied");
-}
-async function submitCandidate(
-  state: PeerState,
-  connection: RTCPeerConnection,
-  candidate: RTCIceCandidateInit,
-  source: "queued" | "trickle",
-) {
-  const metrics = observations.get(connection);
-  try {
-    await connection.addIceCandidate(candidate);
-  } catch (error) {
-    metrics?.candidate("remote", source, "failed", candidate.candidate ?? "");
-    observe(state, connection, "error");
-    throw error;
-  }
-  metrics?.candidate("remote", source, "submitted", candidate.candidate ?? "");
-}
 function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTCPeerConnection {
   const connection = new RTCPeerConnection({
-    iceServers: !canUseTeamRelay(state) ? [] : iceServers,
+    iceServers: state.privateNetwork || state.preferredLanOnly ? [] : iceServers,
     bundlePolicy: "max-bundle",
     iceTransportPolicy: state.preferredLanOnly ? "all" : state.iceTransportPolicy,
   });
   state.peerConnection = connection;
-  observations.set(connection, new IceMetrics());
-  connection.oniceconnectionstatechange = () => {
-    if (state.peerConnection !== connection) return;
-    const stage = connection.iceConnectionState;
-    if (stage === "checking" || stage === "failed" || stage === "disconnected") observe(state, connection, stage);
-  };
   expectRemoteDescription(connection);
   state.iceRestarts = 0;
   state.rpcAwaiting = 0;
   connection.onicecandidate = (event) => {
     if (state.peerConnection !== connection) return;
-    if (event.candidate?.candidate)
-      observations.get(connection)?.candidate("local", "trickle", "gathered", event.candidate.candidate);
-    else if (!event.candidate) observe(state, connection, "complete");
     if (state.preparedOffer || !localIceOwners.get(connection)?.()) return;
     const generation = restartedHostIce.get(connection);
     if (generation !== undefined) {
@@ -1619,7 +1502,7 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
       return;
     }
     if (event.channel.label === TEAM_BULK_SIGNAL_CHANNEL && state.role === "host") {
-      if (!canUseTeamRelay(state)) {
+      if (state.privateNetwork || state.preferredLanOnly) {
         event.channel.close();
         return;
       }
@@ -1641,7 +1524,6 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
         attempt.remote.length = 0;
         attempt.local.length = 0;
       }
-      observe(state, connection, "connected");
       connectedPeers.add(connection);
       clearPathRecovery(state);
       void reportSelectedPath(state, connection).catch(() => undefined);
@@ -1653,7 +1535,6 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
     if (connection.connectionState === "disconnected" || connection.connectionState === "failed")
       recoverPath(state, connection);
     if (connection.connectionState === "failed") {
-      observe(state, connection, "failed");
       void reportIceFailure(state, connection).catch(() => undefined);
       state.iceRestartPending = true;
       void retryPendingIceRestart(state);
@@ -1671,19 +1552,9 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
 function relayLocalCandidate(state: PeerState, connection: RTCPeerConnection, candidate: RTCIceCandidateInit): void {
   if (state.peerConnection !== connection || state.closed) return;
   const line = candidate.candidate;
-  if (!line || !state.connectionId) return;
-  if (
-    (state.privateNetwork && !isPrivateHostCandidate(line)) ||
-    (state.directOnly && line.trim().split(/\s+/u)[7]?.toLowerCase() === "relay")
-  ) {
-    observations.get(connection)?.candidate("local", "trickle", "rejected", line);
-    return;
-  }
+  if (!line || !state.connectionId || (state.privateNetwork && !isPrivateHostCandidate(line))) return;
   if (state.preferredLanOnly) {
-    if (!isPreferredLanCandidate(line, state.preferredLanAddresses)) {
-      observations.get(connection)?.candidate("local", "trickle", "rejected", line);
-      return;
-    }
+    if (!isPreferredLanCandidate(line, state.preferredLanAddresses)) return;
     state.strictLanCandidateSent = true;
   }
   const attempt = state.preferredLan;
@@ -1726,12 +1597,11 @@ async function acceptRemoteCandidate(
   state: PeerState,
   connection: RTCPeerConnection,
   candidate: RTCIceCandidateInit,
-  source: "queued" | "trickle" = "trickle",
 ): Promise<void> {
   if (!matchesRemoteOffer(connection, candidate)) return;
   const attempt = state.preferredLan;
   if (!attempt) {
-    await submitCandidate(state, connection, candidate, source);
+    await connection.addIceCandidate(candidate);
   } else if (attempt.current() && !attempt.connected) {
     attempt.remote.push(candidate);
     if (attempt.remote.length >= MAX_DEFERRED_LAN_CANDIDATES) await releaseLanCandidates(state, connection);
@@ -1753,7 +1623,7 @@ async function releaseLanCandidates(state: PeerState, connection: RTCPeerConnect
   for (const candidate of attempt.local) relayLocalCandidate(state, connection, candidate);
   for (const candidate of attempt.remote) {
     if (!attempt.current()) return;
-    if (matchesRemoteOffer(connection, candidate)) await submitCandidate(state, connection, candidate, "queued");
+    if (matchesRemoteOffer(connection, candidate)) await connection.addIceCandidate(candidate);
   }
 }
 
@@ -1819,10 +1689,9 @@ function bindDataChannel(
       try {
         if (state.role === "client") {
           selectRtc(state);
-          if (!state.directOnly)
-            ensureBulkPool(state).attachSignalChannel(
-              connection.createDataChannel(TEAM_BULK_SIGNAL_CHANNEL, { ordered: true }),
-            );
+          ensureBulkPool(state).attachSignalChannel(
+            connection.createDataChannel(TEAM_BULK_SIGNAL_CHANNEL, { ordered: true }),
+          );
         }
         post({
           type: "peer-connected",
@@ -1927,6 +1796,7 @@ function sendInOrder(state: PeerState, channel: RTCDataChannel, data: string | A
 }
 
 async function sendFileBinary(state: PeerState, channel: RTCDataChannel, data: ArrayBuffer): Promise<void> {
+  if (state.preferredLanOnly) return sendChannelPayload(state, channel, data, false);
   if (await state.bulkPool?.trySendBinary(data, state.filesSender?.rttMs)) return;
   if (state.filesSender?.isOpen) {
     await state.filesSender.enqueueBinary(data);
@@ -2030,7 +1900,7 @@ async function restartIce(state: PeerState): Promise<void> {
     const offer = await connection.createOffer({ iceRestart: true });
     if (!current()) return;
     localIceOwners.set(connection, current);
-    await applyDescription(state, connection, "local", offer);
+    await connection.setLocalDescription(offer);
     if (!current()) return;
     expectRemoteDescription(connection);
     sendSignal(state, {
@@ -2083,7 +1953,7 @@ function iceUfrag(sdp: string): string | undefined {
 }
 
 function usableIceServers(state: PeerState): RTCIceServer[] {
-  return !canUseTeamRelay(state) ? [] : state.iceServers;
+  return state.privateNetwork || state.preferredLanOnly ? [] : state.iceServers;
 }
 
 function setNetworkRoute(
@@ -2172,15 +2042,8 @@ function strictLanDataAllowed(state: PeerState): boolean {
 }
 
 function checkIncomingRoute(state: PeerState, connection: RTCPeerConnection): boolean {
-  if (!state.signalHost && !state.directOnly) return true;
+  if (!state.signalHost) return true;
   const pair = connection.sctp?.transport.iceTransport.getSelectedCandidatePair();
-  if (state.directOnly) {
-    if (pair?.local.type === "relay" || pair?.remote.type === "relay") {
-      dropConnection(state);
-      return false;
-    }
-    return true;
-  }
   const local = pair?.local;
   const remote = pair?.remote;
   const preferred = Boolean(local?.candidate && isPreferredLanCandidate(local.candidate, state.preferredLanAddresses));
@@ -2308,10 +2171,6 @@ function sendSignal(state: PeerState, message: SignalClientMessage): void {
   const socket = (state.signalHost ?? state).socket;
   if (!socket || socket.readyState !== WebSocket.OPEN) throw new Error(sourceText("error.remote.signalNotConnected"));
   socket.send(JSON.stringify(message));
-  const metrics = state.peerConnection && observations.get(state.peerConnection);
-  if (message.type === "offer" || message.type === "answer")
-    for (const line of sdpCandidateLines(message.sdp)) metrics?.candidate("local", "sdp", "sent", line);
-  if (message.type === "ice-candidate") metrics?.candidate("local", "trickle", "sent", message.candidate);
 }
 
 function renewSignal(state: PeerState): void {
@@ -2482,7 +2341,6 @@ function clearSignalLiveness(state: PeerState): void {
 }
 
 function scheduleTurnRefresh(state: PeerState, delay = SIGNAL_TURN_REFRESH_INTERVAL_MS): void {
-  if (state.directOnly) return;
   state.turnRefreshDueAt = Date.now() + delay;
   armTurnRefresh(state, delay);
 }

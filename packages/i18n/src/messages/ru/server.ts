@@ -407,9 +407,6 @@ export const messages = {
   "server.settings.backgroundCompactionDescription":
     "Агенты Claude и Pi готовят сжатие во время работы, поэтому длинный чат его не ждёт. Каждое подготовленное сжатие — это ещё один вызов модели.",
   "server.settings.backgroundCompactionLoadFailed": "Не удалось загрузить настройку фонового сжатия этого сервера.",
-  "server.settings.directOnly": "Только прямые подключения",
-  "server.settings.directOnlyDescription":
-    "Подключить этот компьютер к серверу заново без TURN и TeamRelay. Если прямое подключение не удастся, сервер останется недоступен.",
   "server.settings.email": "Почта",
   "server.settings.emailDescription":
     "Показывать страницу «Почта» всем участникам и проверять ящики на новые письма. При выключении учётные записи сохраняются.",

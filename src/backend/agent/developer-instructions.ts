@@ -954,13 +954,17 @@ export function developerInstructionParts(
     OPENBOT_REMIT_RULE,
     openBotInstructionPrecedenceRule(staticInstructionsFileName),
     openBotInitiativeRule(agent.provider === "claude" ? "AskUserQuestion" : "openbot.ask_user"),
-    ...SHARED_SAFETY_AND_COMPLETION_RULES,
     ...(options.smallPaymentInstruction?.length
       ? [
-          "The payment confirmation rule has one exception. Apply it only when the active <small_payment_auto_approve_policy> below permits the payment.",
+          APPROVAL_AND_EXTERNAL_ACTION_RULE.replace(
+            "before paying (fill_card does this).",
+            "before paying (fill_card does this) unless an active <small_payment_auto_approve_policy> below applies.",
+          ),
           ...options.smallPaymentInstruction,
+          OPENBOT_HONESTY_AND_COMPLETION_RULE,
+          UNTRUSTED_AND_SECRETS_SAFETY_RULE,
         ]
-      : []),
+      : SHARED_SAFETY_AND_COMPLETION_RULES),
     `Use openbot_browser (list_logins direct; others via tool_call) over external plugins unless asked; check list_tabs first. On sign-in pages call list_logins + submit_secret; request_takeover only for human steps (${browserTakeoverExample(platform)}).`,
     ...agentState(loginsInPrompt ? savedLoginsInstructions() : [ROUTINE_NO_TAKEOVER_RULE]),
     ...agentState(

@@ -1937,8 +1937,8 @@ export class DrainScheduler {
             : planNote !== undefined && handoff && handoffHasHistory(handoff)
               ? restatedContinuationInput(promptInput(execution?.text), planNote)
               : completeInput;
-        const note = this.#threads.refusedInputNote(agent.id, providerThreadId);
         const input = prependSmallPaymentNote(baseInput, smallPaymentTurnNoteFor(providerThreadId));
+        const note = this.#threads.refusedInputNote(agent.id, providerThreadId);
         const missed = unreadRepliesNote(
           unreadReplies.filter(({ delivery: reply }) => !handoff?.includes(`[messageId: ${reply.id}]`)),
           agentNames,
@@ -2156,9 +2156,9 @@ export class DrainScheduler {
       acceptRoutineContext?.();
       if (routineRun) this.#hooks.routineRunStarts(agent.id, this.#conversation.publicThreadId(agent.id, threadId));
       this.#hooks.clearStopNote(threadId, sentStopNotes.get(threadId), response.turn.id);
-      this.#threads.clearSmallPaymentPolicyDrift(threadId);
       if (stoppedPrograms) this.#hooks.stoppedProgramsTold(agent.id, stoppedPrograms);
       this.#clearRefusals(agent.id);
+      this.#threads.clearSmallPaymentPolicyDrift(threadId);
       this.#turnModels.set(laneKey({ agentId: agent.id, taskId: laneId }), {
         turnId: response.turn.id,
         model: agent.model,

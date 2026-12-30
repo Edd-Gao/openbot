@@ -365,7 +365,7 @@
       "licenseSha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b",
       "patch": {
         "path": "vendor/remote-desktop/patches/moonlight-web-stream-v2.10.0-openbot.patch",
-        "sha256": "497411d38a723ee1763e647bc99622d39f43235aa19f8465d3c97a362e1de324"
+        "sha256": "9402eca68930d95993bd92e0f4db16524ddbefd10707da061d9dbe5c7fdbdfe3"
       },
       "overrides": [],
       "submodules": {},

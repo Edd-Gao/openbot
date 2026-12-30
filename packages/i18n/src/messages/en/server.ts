@@ -473,9 +473,6 @@ export const messages = defineMessages("server", {
   "server.settings.backgroundCompactionDescription":
     "Claude and Pi agents prepare a compaction while they work, so a long chat does not wait for it. Each prepared compaction is one more model call.",
   "server.settings.backgroundCompactionLoadFailed": "Could not load the background compaction setting of this server.",
-  "server.settings.directOnly": "Direct connections only",
-  "server.settings.directOnlyDescription":
-    "Reconnect this computer to this server without TURN or TeamRelay. If a direct connection fails, the server stays offline.",
   "server.settings.email": "Email",
   "server.settings.emailDescription":
     "Show the Email page to all members, and check the mailboxes for new mail. When you turn it off, the accounts stay.",

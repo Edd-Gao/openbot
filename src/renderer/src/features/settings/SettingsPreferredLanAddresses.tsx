@@ -183,7 +183,9 @@ export function SettingsPreferredLanAddresses(props: SettingsPreferredLanAddress
         setForm((current) => {
           current.error = current.error || saveError;
         });
-      } catch {}
+      } catch {
+        // Keep the original save error displayed if refresh also fails.
+      }
     } finally {
       if (gen === loadGeneration) {
         setForm((current) => {

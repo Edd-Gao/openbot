@@ -115,12 +115,15 @@ describe("ServerCustomTab & ServerSettingsModal Custom tab", () => {
       />
     ));
 
+    // Shows host-supplied device name & remote reconnect caution
     expect(await screen.findByText("MacBook Pro")).toBeInTheDocument();
     expect(screen.getByText(/briefly drops and reconnects/i)).toBeInTheDocument();
 
+    // Default allowlist starts empty (0/3)
     const trigger = await screen.findByRole("button", { name: /Choose agents allowed to auto-approve \(0\/3\)/i });
     expect(trigger).toHaveTextContent("0/3");
 
+    // Open native AgentSearchList dialog and select two agents
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: "Small-payment auto-approval" });
     const alphaBox = within(dialog).getByLabelText(/Assistant Alpha/i);
@@ -145,6 +148,7 @@ describe("ServerCustomTab & ServerSettingsModal Custom tab", () => {
     expect(updatedTrigger).toHaveTextContent("2/3");
     await waitFor(() => expect(updatedTrigger).not.toBeDisabled());
 
+    // Can also clear back to 0/3 (empty allowlist)
     fireEvent.click(updatedTrigger);
     const dialog2 = await screen.findByRole("dialog", { name: "Small-payment auto-approval" });
     fireEvent.click(within(dialog2).getByLabelText(/Assistant Alpha/i));
@@ -226,6 +230,7 @@ describe("ServerCustomTab & ServerSettingsModal Custom tab", () => {
     const enableSwitch = await screen.findByRole("switch", { name: "Enable small-payment auto-approval" });
     expect(enableSwitch).toBeChecked();
 
+    // Simulate external CLI revoking access (bumping server revision from 3 -> 4)
     setServerPolicy({
       ...DEFAULT_SMALL_PAYMENT_POLICY,
       enabled: false,
@@ -233,12 +238,14 @@ describe("ServerCustomTab & ServerSettingsModal Custom tab", () => {
       revision: 4,
     });
 
+    // User tries to change CNY cap from stale UI (revision 3)
     const limitInput = screen.getByRole("textbox", { name: "Auto-approval limit (CNY equivalent)" });
     fireEvent.input(limitInput, { target: { value: "180" } });
     flush();
     fireEvent.blur(limitInput);
 
     expect(await screen.findByText(/changed concurrently/i)).toBeInTheDocument();
+    // UI automatically reloaded revision 4 showing revoked state
     await waitFor(() => expect(enableSwitch).not.toBeChecked());
   });
 
@@ -306,6 +313,7 @@ describe("ServerCustomTab & ServerSettingsModal Custom tab", () => {
   it("surfaces non-disconnect LAN save error and refreshes authoritative host state", async () => {
     const { calls, setServerLan } = createStubCalls();
     calls.setPreferredLanSettings = vi.fn(async () => {
+      // Simulate host state diverging while /apply failed to decode
       setServerLan({
         route: "private",
         tailscaleConnected: true,
@@ -375,6 +383,7 @@ describe("ServerCustomTab & ServerSettingsModal Custom tab", () => {
       fireEvent.click(saveButton);
       await vi.waitFor(() => expect(calls.setPreferredLanSettings).toHaveBeenCalledTimes(1));
 
+      // Draft remains checked while pending; host then finishes applying version 3
       expect(strictSwitch).toBeChecked();
       setServerLan({
         route: "private",
@@ -443,6 +452,7 @@ describe("ServerCustomTab & ServerSettingsModal Custom tab", () => {
     };
 
     try {
+      // Remote server WITH custom-lan-settings-v1 capability shows Custom tab
       render(() => (
         <ServerSettingsModal
           {...baseProps}
@@ -462,6 +472,7 @@ describe("ServerCustomTab & ServerSettingsModal Custom tab", () => {
       expect(await screen.findByText("Small-payment auto-approval")).toBeInTheDocument();
       cleanup();
 
+      // Remote server WITHOUT custom-lan-settings-v1 capability hides Custom tab
       render(() => (
         <ServerSettingsModal
           {...baseProps}

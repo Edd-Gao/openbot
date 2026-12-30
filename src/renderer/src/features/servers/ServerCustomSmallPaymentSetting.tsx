@@ -116,10 +116,13 @@ export function ServerSmallPaymentSetting(props: {
     } catch (error) {
       if (reqGen !== generation) return;
       setSaveError(errorMessage(error, copy().smallPaymentSaveFailed));
+      // Reload latest server policy on failure (e.g. concurrent CLI/UI revocation conflict)
       try {
         const latest = await calls().getSmallPaymentPolicy(targetServerId);
         if (reqGen === generation) setPolicy(latest);
-      } catch {}
+      } catch {
+        // keep visible error
+      }
     } finally {
       if (reqGen === generation) setSaving(false);
     }

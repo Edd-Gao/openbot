@@ -394,9 +394,6 @@ export const messages = {
   "server.settings.backgroundCompactionDescription":
     "Claude와 Pi 에이전트는 작업하는 동안 압축을 준비해서 긴 채팅이 압축을 기다리지 않아요. 준비한 압축마다 모델 호출이 한 번 더 발생해요.",
   "server.settings.backgroundCompactionLoadFailed": "이 서버의 백그라운드 압축 설정을 불러올 수 없어요.",
-  "server.settings.directOnly": "직접 연결만 허용",
-  "server.settings.directOnlyDescription":
-    "TURN 또는 TeamRelay 없이 이 컴퓨터를 이 서버에 다시 연결합니다. 직접 연결에 실패하면 서버가 오프라인 상태로 유지됩니다.",
   "server.settings.email": "이메일",
   "server.settings.emailDescription":
     "모든 멤버에게 이메일 페이지를 보여 주고, 메일함에서 새 메일을 확인합니다. 끄더라도 계정은 남습니다.",

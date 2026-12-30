@@ -388,6 +388,8 @@ export async function executeRemotePreferredLanUpdate(
     if (!isExplicitRemoteDisconnectError(error)) {
       throw error;
     }
+    // The client already confirmed receipt and triggered host apply; only when the transport
+    // explicitly disconnects mid-switch do we return pending so UI polling observes applied/failed.
     return staged;
   }
 }

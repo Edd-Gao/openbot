@@ -4307,6 +4307,10 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     this.#emit({ type: "agents-changed", agents: this.listAgents() });
   }
 
+  smallPaymentPolicyChanged(): void {
+    this.agentPromptChanged();
+  }
+
   agentPromptChanged(): void {
     for (const agent of this.#store.list()) this.#conversation.unloadAgentThreads(agent.id);
   }

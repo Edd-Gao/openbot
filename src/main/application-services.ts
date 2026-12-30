@@ -329,7 +329,6 @@ import type { ClientComputerClient } from "./client-computer-client";
 import { electronComputerDevice, encodeComputerUseImage } from "./client-computer-device";
 import { ClientComputerHub } from "./client-computer-hub";
 import { RemoteComputerUse } from "./client-computer-use";
-import { ClientDirectOnly } from "./client-direct-only";
 import type { CompanySignInBrowser } from "./company-sign-in-browser";
 import { createComputerIdle } from "./computer-idle";
 import { ComputerUseDisplayAwake, caffeinateDisplayHold } from "./computer-use-display-awake";
@@ -2160,13 +2159,7 @@ export async function createApplicationServices({
     return Effect.runPromise(gameSharing.stop());
   });
   const developmentUrl = process.env.ELECTRON_RENDERER_URL;
-  const trace = new TraceFile({ directory: join(app.getPath("userData"), "logs") });
-  teardown.push(TEARDOWN_ORDER.trace, "the trace file", () => Effect.runPromise(trace.close()));
-  const directOnly = new ClientDirectOnly(join(app.getPath("userData"), "openbot-client-direct-only-v1.json"));
-  await runCauseEffect(directOnly.load());
   const teamWebRtcBridge = new TeamWebRtcBridge({
-    directOnly: (peerId) => directOnly.enabled(peerId),
-    recordIceTrace: (span) => trace.record(span),
     developmentUrl: developmentUrl ?? null,
     iceTransportPolicy: developmentUrl && process.env.OPENBOT_DEV_ICE_TRANSPORT_POLICY === "relay" ? "relay" : "all",
     prepareWindow: () => ensureDefaultSessionConfigured(),
@@ -3627,7 +3620,7 @@ export async function createApplicationServices({
   );
   serverPersonality.onChange(() => service.agentPromptChanged());
   serverSharedInstructions.onChange(() => service.agentPromptChanged());
-  smallPaymentPolicy.onChange(() => service.agentPromptChanged());
+  smallPaymentPolicy.onChange(() => service.smallPaymentPolicyChanged());
   hostTurnLimits.onChange(() => service.turnLimitsChanged());
   let skillRevision = skillLearning.get().mode === "automatic";
   skillLearning.onChange(({ mode }) => {
@@ -5669,6 +5662,8 @@ export async function createApplicationServices({
         },
       )
     : undefined;
+  const trace = new TraceFile({ directory: join(app.getPath("userData"), "logs") });
+  teardown.push(TEARDOWN_ORDER.trace, "the trace file", () => Effect.runPromise(trace.close()));
   const serverResources = hostedServer !== null || serverModeEnvironment !== null;
   if (serverResources) {
     const mainStallStack = MainStallStackCapture.start({
@@ -5886,7 +5881,6 @@ export async function createApplicationServices({
             wake: (serverId) => hostedServers.wake(serverId),
             status: (serverId) => hostedServers.status(serverId),
           },
-          directOnly,
           webrtcTransport: new TeamWebRtcClientTransport({
             bridge: teamWebRtcBridge,
             listHosts: () => centralAuth.listRemoteHosts(),

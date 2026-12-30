@@ -5,9 +5,9 @@ import { join } from "node:path";
 import type { PreferredLanApplyStatus, RemoteNetworkRoutePreference, TeamMemberSummary } from "@openbot/contracts/ipc";
 import { TEAM_BROWSER_VIEW_FRAME_SIZE_CAPABILITY } from "@openbot/contracts/team-protocol/browser-view-v1";
 import { CHANNEL_STOPPED_WORK_CAPABILITY } from "@openbot/contracts/team-protocol/channel-stopped-work-v1";
+import { SYNC_ONLY_RELOAD_CAPABILITY } from "@openbot/contracts/team-protocol/conditional-read-v1";
 import {
   encodeTeamCapabilitiesV10,
-  TEAM_CLIENT_ONLY_CAPABILITIES,
   TEAM_HOST_CAPABILITIES,
   teamCapabilitiesForProtocol,
 } from "@openbot/contracts/team-protocol/current";
@@ -159,11 +159,11 @@ afterEach(async () => {
 });
 
 describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
-  it("keeps host, desktop and web protocol 10 lists within the released limit and preserves client notification support", () => {
+  it("keeps Custom settings within the protocol 10 host, desktop and web capability limits", () => {
     const client = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10);
     expect(client).toContain(CHANNEL_STOPPED_WORK_CAPABILITY);
     expect(TEAM_HOST_CAPABILITIES).toContain(TEAM_BROWSER_VIEW_FRAME_SIZE_CAPABILITY);
-    for (const list of [TEAM_HOST_CAPABILITIES, client, [...client, ...TEAM_CLIENT_ONLY_CAPABILITIES]]) {
+    for (const list of [TEAM_HOST_CAPABILITIES, client, [...client, SYNC_ONLY_RELOAD_CAPABILITY]]) {
       const encoded = encodeTeamCapabilitiesV10(list);
       expect(encoded.capabilities).toContain(CUSTOM_LAN_SETTINGS_CAPABILITY);
       expect(encoded.capabilities.length).toBeLessThanOrEqual(256);
@@ -204,6 +204,8 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     const updateCodec = CUSTOM_LAN_SETTINGS_CODECS.get(CUSTOM_LAN_SETTINGS_ROUTES.preferredLanUpdate);
     expect(updateCodec?.request(updateBody)).toEqual(updateBody);
 
+    // Step 1: /preferred-lan/update finishes slowly — candidate is staged ONLY in memory;
+    // active routeStore on disk MUST remain untouched and apply MUST NOT fire on HTTP finish
     const res = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanUpdate, updateBody, {
       delayResponseFlushMs: 80,
     });
@@ -216,11 +218,13 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(routeStore.get().preferredLanAddresses ?? []).toEqual([]);
     expect(routeStore.get().preferredLanOnly ?? false).toBe(false);
 
+    // Read back via /preferred-lan without sending client /apply — network apply MUST STILL NOT have fired
     const checkPendingRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanGet, {});
     expect(checkPendingRes.status).toBe(200);
     expect(decodePreferredLanHostStateResponse(checkPendingRes.body).applyStatus?.state).toBe("pending");
     expect(applyRoute).not.toHaveBeenCalled();
 
+    // Step 2: client confirms receipt via /preferred-lan/apply({ version: 1 })
     const applyCodec = CUSTOM_LAN_SETTINGS_CODECS.get(CUSTOM_LAN_SETTINGS_ROUTES.preferredLanApply);
     expect(applyCodec?.request({ version: 1 })).toEqual({ version: 1 });
     const applyRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanApply, { version: 1 });
@@ -234,10 +238,12 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(applyRoute).toHaveBeenCalledTimes(1);
     expect(statuses.map((s) => s.state)).toEqual(["pending", "applied"]);
 
+    // Idempotent retry of already-applied version succeeds without re-running apply
     const retryRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanApply, { version: 1 });
     expect(retryRes.status).toBe(200);
     expect(applyRoute).toHaveBeenCalledTimes(1);
 
+    // Stale/wrong version rejected with HTTP 409
     const staleRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanApply, { version: 99 });
     expect(staleRes.status).toBe(409);
 
@@ -276,6 +282,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
       remoteApplyConfirmTimeoutMs: 5_000,
     });
 
+    // Step 1 stages strict LAN candidate in memory ONLY
     const staged = await Effect.runPromise(
       control.stageRemotePreferredLan({
         preferredLanAddresses: ["192.168.31.86"],
@@ -285,9 +292,13 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(staged.version).toBe(1);
     expect(staged.state.applyStatus).toMatchObject({ state: "pending", version: 1 });
 
+    // Regression 1 (peer reconnect while unconfirmed): active route store getters used by WebRTC host peer
+    // (application-services.ts) still observe ONLY the confirmed baseline (strict LAN disabled).
     expect(routeStore.get().preferredLanOnly).toBe(false);
     expect(routeStore.get().preferredLanAddresses).toEqual([]);
 
+    // Regression 2 (host restart while unconfirmed): reloading route.json from disk and creating a fresh
+    // controller loads ONLY the confirmed baseline, never the unconfirmed strict LAN candidate.
     const reloadedStore = createRemoteNetworkRoutePreferenceStore(routeFile);
     await Effect.runPromise(reloadedStore.load());
     expect(reloadedStore.get().route).toBe("openbot");
@@ -306,6 +317,8 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     await expect(Effect.runPromise(restartedControl.confirmAndApplyRemotePreferredLan(1))).rejects.toBeDefined();
     restartedControl.dispose();
 
+    // Regression 3 (local partial route update while unconfirmed): changing only `route` merges from
+    // the active baseline and MUST NOT accidentally persist or apply the unconfirmed strict LAN candidate.
     const afterLocalRoute = await Effect.runPromise(control.setRemoteNetworkRoute({ route: "private" }));
     expect(afterLocalRoute.route).toBe("private");
     expect(afterLocalRoute.preferredLanOnly).toBe(false);
@@ -313,6 +326,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(afterLocalRoute.applyStatus).toMatchObject({ state: "applied", version: 2 });
     expect(appliedSnapshots).toEqual([{ route: "private", only: false, addresses: [] }]);
 
+    // Late /apply for invalidated version 1 is rejected with 409 Conflict
     const lateApplyRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanApply, { version: 1 });
     expect(lateApplyRes.status).toBe(409);
 
@@ -336,6 +350,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
       remoteApplyConfirmTimeoutMs: 60,
     });
 
+    // Case 1: Client never sends /apply -> active disk store was never written; timeout discards candidate
     const stagedRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanUpdate, {
       preferredLanAddresses: ["192.168.31.99"],
       preferredLanOnly: true,
@@ -350,9 +365,11 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(routeStore.get().preferredLanOnly ?? false).toBe(false);
     expect(control.getPreferredLan().applyStatus?.error).toMatch(/timeout/i);
 
+    // Late /apply after timeout discard returns 409
     const lateApply = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanApply, { version: 1 });
     expect(lateApply.status).toBe(409);
 
+    // Case 2: Response stream aborts prematurely before writableFinished -> immediate discard
     await expect(
       postRoute(
         control,
@@ -402,7 +419,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     const applyRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanApply, { version: 1 });
     expect(applyRes.status).toBe(200);
     const after = decodePreferredLanHostStateResponse(applyRes.body);
-    expect(applyRoute).toHaveBeenCalledTimes(2);
+    expect(applyRoute).toHaveBeenCalledTimes(2); // failed apply + rollback re-apply
     expect(after.preferredLanAddresses ?? []).toEqual([]);
     expect(after.preferredLanOnly ?? false).toBe(false);
     expect(after.applyStatus?.state).toBe("failed");
@@ -453,6 +470,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
       remoteApplyConfirmTimeoutMs: 5_000,
     });
 
+    // Save 1 stages B (version 1) in memory while active baseline on disk remains A (10.0.0.10)
     const v1 = await Effect.runPromise(
       control.stageRemotePreferredLan({ preferredLanAddresses: ["10.0.0.20"], preferredLanOnly: true }),
     );
@@ -460,29 +478,34 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(v1.state.applyStatus).toMatchObject({ state: "pending", version: 1 });
     expect(wrappedStore.get().preferredLanAddresses).toEqual(["10.0.0.10"]);
 
+    // Invalid second remote stage MUST NOT clear version 1 pending state
     await expect(
       Effect.runPromise(control.stageRemotePreferredLan({ preferredLanAddresses: [], preferredLanOnly: true })),
     ).rejects.toBeDefined();
     expect(control.getPreferredLan().applyStatus).toMatchObject({ state: "pending", version: 1 });
 
+    // Local synchronous set failing on disk also preserves version 1 pending state!
     failNextSet = true;
     await expect(
       Effect.runPromise(control.setPreferredLan({ preferredLanAddresses: ["10.0.0.40"], preferredLanOnly: true })),
     ).rejects.toBeDefined();
     expect(control.getPreferredLan().applyStatus).toMatchObject({ state: "pending", version: 1 });
 
+    // Save 2 replaces staged candidate with C (version 2); active baseline on disk is STILL A (10.0.0.10)
     const v2 = await Effect.runPromise(
       control.stageRemotePreferredLan({ preferredLanAddresses: ["10.0.0.30"], preferredLanOnly: true }),
     );
     expect(v2.version).toBe(2);
     expect(wrappedStore.get().preferredLanAddresses).toEqual(["10.0.0.10"]);
 
+    // If v2 apply fails, it MUST roll back to active baseline A (10.0.0.10), NOT unapplied B (10.0.0.20)!
     failApply = true;
     const afterFail = await Effect.runPromise(control.confirmAndApplyRemotePreferredLan(2));
     expect(afterFail.applyStatus?.state).toBe("failed");
     expect(afterFail.preferredLanAddresses).toEqual(["10.0.0.10"]);
     expect(wrappedStore.get().preferredLanAddresses).toEqual(["10.0.0.10"]);
 
+    // Step 2 disk write failure leaves baseline A intact without invoking applyRemoteNetworkRoute
     const v3 = await Effect.runPromise(
       control.stageRemotePreferredLan({ preferredLanAddresses: ["10.0.0.50"], preferredLanOnly: true }),
     );
@@ -495,6 +518,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(afterDiskFail.preferredLanAddresses).toEqual(["10.0.0.10"]);
     expect(applyRoute.mock.calls.length).toBe(applyCallsBefore);
 
+    // Subsequent clean stage + confirm succeeds and writes to disk
     const v4 = await Effect.runPromise(
       control.stageRemotePreferredLan({ preferredLanAddresses: ["10.0.0.60"], preferredLanOnly: true }),
     );
@@ -527,10 +551,12 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
       remoteApplyConfirmTimeoutMs: 100,
     });
 
+    // Version 1 staged (100ms timeout)
     await Effect.runPromise(
       control.stageRemotePreferredLan({ preferredLanAddresses: ["10.0.0.1"], preferredLanOnly: true }),
     );
 
+    // Version 2 immediately overwrites via legacy app.setRemoteNetworkRoute (shared lock!)
     const v2 = await Effect.runPromise(
       control.setRemoteNetworkRoute({
         route: "private",
@@ -541,6 +567,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(v2.preferredLanAddresses).toEqual(["10.0.0.2"]);
     expect(v2.applyStatus).toMatchObject({ state: "applied", version: 2 });
 
+    // Advance fake clock past version 1's timeout: version 1 must NOT roll back version 2
     await vi.advanceTimersByTimeAsync(200);
     expect(applyOrder).toEqual(["10.0.0.2"]);
     expect(control.getPreferredLan().preferredLanAddresses).toEqual(["10.0.0.2"]);
@@ -591,12 +618,15 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
       getIncomingConnections: () => [],
     });
 
+    // Non-admin rejected (403)
     const memberRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.smallPaymentGet, {}, { role: "member" });
     expect(memberRes.status).toBe(403);
 
+    // Missing capability rejected (400)
     const noCapRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.smallPaymentGet, {}, { hasCapability: false });
     expect(noCapRes.status).toBe(400);
 
+    // Strict LAN with empty addresses rejected with 400
     const badLan = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanUpdate, {
       preferredLanAddresses: [],
       preferredLanOnly: true,
@@ -604,6 +634,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(badLan.status).toBe(400);
     expect(JSON.stringify(badLan.body)).toMatch(/at least one/i);
 
+    // Small payment round-trip via remote route + real team-protocol v10 codecs
     const patch = {
       enabled: true,
       maxSingleCny: 300,
@@ -622,6 +653,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     expect(saved.allowedAgentIds).toEqual(["agent-1"]);
     expect(saved.revision).toBe(1);
 
+    // Stale expectedRevision rejected with HTTP 409
     const staleRes = await postRoute(control, CUSTOM_LAN_SETTINGS_ROUTES.smallPaymentUpdate, {
       maxSingleCny: 500,
       expectedRevision: 0,
@@ -668,6 +700,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
     ]);
     expect(applied.applyStatus?.state).toBe("applied");
 
+    // Helper: run /apply with a given thrown error
     const runApplyError = (thrown: unknown, version = 5) =>
       executeRemotePreferredLanUpdate(
         { preferredLanAddresses: ["192.168.31.86"], preferredLanOnly: true },
@@ -685,6 +718,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
         },
       );
 
+    // Non-disconnect errors MUST rethrow (never silently swallowed as pending):
     await expect(runApplyError(new RemoteRequestError(409, "Version conflict", "conflict"))).rejects.toThrow(
       /Version conflict/,
     );
@@ -699,6 +733,7 @@ describe("CustomLanSettingsControl & routeCustomLanSettings", () => {
       /Request timeout/,
     );
 
+    // Explicit disconnect errors return staged pending state for UI polling:
     const pendingAfterWebRtcDrop = await runApplyError(
       new RemoteRequestError(503, "Peer disconnected", "remote_disconnected"),
       6,

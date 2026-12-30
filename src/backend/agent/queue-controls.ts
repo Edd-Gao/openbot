@@ -17,6 +17,7 @@ import type { ChannelAssignment } from "../channel-store";
 import { promptMessage } from "../conversation-snapshots";
 import { causeHelpers } from "../effect-boundary";
 import { type MailboxStore, QUEUE_EDIT_HOLD_MS } from "../mailbox-store";
+import type { ExternalChatReader } from "../messaging/messaging-prompt";
 import { decodeRecordResponse } from "../protocol";
 import { isSlashCommand } from "../slash-command";
 import type { ConversationRuntime } from "./conversation-runtime";
@@ -40,7 +41,7 @@ export interface QueueControlsHooks extends TurnInputHooks {
   channelAssignment(deliveryId: string): ChannelAssignment | null;
   taskThreadId(deliveryId: string): string | null;
   threadAgent(agent: AgentSummary, threadId: string | null): AgentSummary;
-  externalChat?(deliveryId: string): import("../messaging/messaging-prompt").ExternalChatReader | null;
+  externalChat?(deliveryId: string): ExternalChatReader | null;
   smallPaymentPolicy?: () => SmallPaymentPolicyRuntimeSnapshot;
   sessionHasSmallPaymentPolicy?(externalThreadId: string): boolean;
   sessionSmallPaymentFingerprint?(externalThreadId: string): string | null;
@@ -384,7 +385,7 @@ export class QueueControls {
         return {
           senderKind: item.delivery.sender.kind,
           trustedOwner,
-          externalChat: this.#mailbox.messagingOrigin(item.delivery.id) !== null,
+          externalChat: Boolean(this.#hooks.externalChat?.(item.delivery.id)),
           channelId: item.channelId ?? null,
           isReminder: this.#mailbox.isReminderDelivery(item.delivery.id),
           isLiveVoice: this.#hooks.liveVoiceRelayed(item.delivery.id) !== null,

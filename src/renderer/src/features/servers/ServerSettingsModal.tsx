@@ -115,7 +115,6 @@ import type { ServerComputerAccessOptions } from "./ServerComputerAccessSetting"
 import { ServerCrmSetting } from "./ServerCrmSetting";
 import { type ServerCustomLanOptions, ServerCustomTab } from "./ServerCustomTab";
 import { ServerDesktopPanel } from "./ServerDesktopPanel";
-import { type DirectOnlyCalls, ServerDirectOnlySetting } from "./ServerDirectOnlySetting";
 import { ServerEmailSetting } from "./ServerEmailSetting";
 import type { ServerGeminiLiveKeyOptions } from "./ServerGeminiLiveKeySetting";
 import { createServerGeneralSection } from "./ServerGeneralSection";
@@ -231,7 +230,6 @@ export interface ServerSettingsModalProps {
   email?: EmailHost | undefined;
   appStudio?: ServerAppStudioOptions | undefined;
   backgroundCompaction?: ServerBackgroundCompactionOptions | undefined;
-  directOnly?: DirectOnlyCalls | undefined;
   customLan?: ServerCustomLanOptions | undefined;
   initialSection?: ServerSettingsSection | null;
   initialSectionRequest?: number | undefined;
@@ -304,7 +302,6 @@ const SECTION_ROWS: Partial<Record<ServerSettingsSection, readonly AppTextKey[]>
   general: [
     "server.settings.name",
     "server.settings.logo",
-    "server.settings.directOnly",
     "server.settings.remoteChatContent",
     "server.settings.email",
     "server.settings.hostKeyTitle",
@@ -979,32 +976,20 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         <Tabs.Content value="general" class="settings-modal-tab-panel server-settings-panel" data-tab="general">
           <general.Panel
             features={
-              <>
-                <Show when={!local() && props.directOnly}>
-                  {(calls) => (
-                    <ServerDirectOnlySetting
-                      serverId={props.server.id}
-                      calls={calls()}
-                      disabled={Boolean(busy())}
-                      run={saveSetting}
-                    />
-                  )}
-                </Show>
-                <Show when={emailHost()}>
-                  {(email) => (
-                    <SettingsSection title={t("server.settings.email")}>
-                      <ItemGroup class="settings-modal-card">
-                        <ServerEmailSetting
-                          host={email()}
-                          disabled={Boolean(busy())}
-                          defaultMailbox={serverHasEmailMultiAccount(props.server)}
-                          run={saveSetting}
-                        />
-                      </ItemGroup>
-                    </SettingsSection>
-                  )}
-                </Show>
-              </>
+              <Show when={emailHost()}>
+                {(email) => (
+                  <SettingsSection title={t("server.settings.email")}>
+                    <ItemGroup class="settings-modal-card">
+                      <ServerEmailSetting
+                        host={email()}
+                        disabled={Boolean(busy())}
+                        defaultMailbox={serverHasEmailMultiAccount(props.server)}
+                        run={saveSetting}
+                      />
+                    </ItemGroup>
+                  </SettingsSection>
+                )}
+              </Show>
             }
           />
         </Tabs.Content>

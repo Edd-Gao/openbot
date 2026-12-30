@@ -397,9 +397,6 @@ export const messages = {
     "Gli agenti Claude e Pi preparano una compattazione mentre lavorano, così una chat lunga non deve aspettarla. Ogni compattazione preparata è una chiamata al modello in più.",
   "server.settings.backgroundCompactionLoadFailed":
     "Impossibile caricare l’impostazione di compattazione in background di questo server.",
-  "server.settings.directOnly": "Solo connessioni dirette",
-  "server.settings.directOnlyDescription":
-    "Riconnetti questo computer al server senza TURN o TeamRelay. Se la connessione diretta non riesce, il server resta offline.",
   "server.settings.email": "Email",
   "server.settings.emailDescription":
     "Mostra la pagina Email a tutti i membri e controlla le caselle per nuova posta. Se lo disattivi, gli account restano.",

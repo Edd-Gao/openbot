@@ -388,9 +388,6 @@ export const messages = {
   "server.settings.backgroundCompactionDescription":
     "Claude と Pi のエージェントは作業中に圧縮を準備するため、長いチャットが圧縮を待ちません。準備した圧縮ごとにモデル呼び出しが 1 回増えます。",
   "server.settings.backgroundCompactionLoadFailed": "このサーバーのバックグラウンド圧縮の設定を読み込めませんでした。",
-  "server.settings.directOnly": "直接接続のみ",
-  "server.settings.directOnlyDescription":
-    "TURN や TeamRelay を使わずに、このコンピュータからこのサーバーに再接続します。直接接続に失敗すると、サーバーはオフラインのままになります。",
   "server.settings.email": "メール",
   "server.settings.emailDescription":
     "すべてのメンバーにメールページを表示し、メールボックスの新着メールを確認します。オフにしてもアカウントは残ります。",

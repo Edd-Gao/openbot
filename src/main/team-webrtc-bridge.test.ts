@@ -1,8 +1,5 @@
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   decodeTeamProtocolV2AuthFrame,
   decodeTeamProtocolV2RpcFrame,
@@ -11,13 +8,11 @@ import {
 } from "@openbot/contracts/team-protocol/webrtc-framing";
 import { Effect, Exit } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
-import { flushMainLog, startMainLog } from "./provider-log";
 import { TeamStore } from "./team-store";
 import { TeamWebRtcBridge } from "./team-webrtc-bridge";
 import { TeamWebRtcClientTransport } from "./team-webrtc-client-transport";
 import { hostNetworkCommands, TeamWebRtcHostGateway } from "./team-webrtc-host-gateway";
 import { TeamWebRtcHostPeer } from "./team-webrtc-host-peer";
-import { TraceFile } from "./trace-file";
 
 interface Command {
   commandId: string;
@@ -30,7 +25,6 @@ interface Command {
 }
 
 const renderer = vi.hoisted(() => ({
-  dispatch: vi.fn<(data: unknown) => void>(),
   commands: Array.of<Command>(),
   destroy: vi.fn(),
   receive: vi.fn<(command: Command) => void>(),
@@ -61,9 +55,6 @@ vi.mock("electron", () => {
       port2 = {};
       constructor() {
         port = this.port1;
-        renderer.dispatch.mockImplementation((data) => {
-          port.emit("message", { data });
-        });
         renderer.acknowledge.mockImplementation(({ commandId }) => {
           this.port1.emit("message", { data: { type: "command-complete", commandId } });
         });
@@ -326,42 +317,4 @@ it("disconnects the published host and authenticated client after both policy co
   await Effect.runPromise(transport.stop());
   await Effect.runPromise(gateway.dispose());
   await Effect.runPromise(bridge.stop());
-});
-
-it("writes validated session counters to the main log and bounded trace", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "openbot-ice-"));
-  const trace = new TraceFile({ directory });
-  startMainLog(directory);
-  const bridge = new TeamWebRtcBridge({
-    recordIceTrace: (span) => trace.record(span),
-    directOnly: (id) => id === "target",
-  });
-  renderer.receive.mockImplementation((command) => renderer.acknowledge(command));
-  try {
-    for (const id of ["target", "other"]) await Effect.runPromise(bridge.prepareSignal(id, "wss://example.invalid"));
-    expect(renderer.commands.filter((c) => c.type === "prepare-signal").map((c) => "directOnly" in c)).toEqual([
-      true,
-      false,
-    ]);
-    const message = {
-      type: "ice-metrics",
-      side: "client",
-      iceStage: "failed",
-      iceSession: crypto.randomUUID(),
-      iceMetrics: { requestsSent: 7 },
-    };
-    renderer.dispatch(message);
-    expect(() => renderer.dispatch({ ...message, iceMetrics: { unsafe: 1 } })).toThrow();
-    await Effect.runPromise(flushMainLog());
-    await Effect.runPromise(trace.flush());
-    for (const file of ["main/main.log", "trace.ndjson"]) {
-      const content = await readFile(join(directory, file), "utf8");
-      expect(content).toContain("requestsSent");
-      expect(content).not.toContain("unsafe");
-    }
-  } finally {
-    await Effect.runPromise(bridge.stop());
-    await Effect.runPromise(trace.close());
-    await rm(directory, { recursive: true, force: true });
-  }
 });

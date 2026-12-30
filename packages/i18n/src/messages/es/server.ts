@@ -401,9 +401,6 @@ export const messages = {
     "Los agentes de Claude y Pi preparan una compactación mientras trabajan, para que un chat largo no tenga que esperarla. Cada compactación preparada es una llamada más al modelo.",
   "server.settings.backgroundCompactionLoadFailed":
     "No se pudo cargar el ajuste de compactación en segundo plano de este servidor.",
-  "server.settings.directOnly": "Solo conexiones directas",
-  "server.settings.directOnlyDescription":
-    "Vuelve a conectar este equipo a este servidor sin TURN ni TeamRelay. Si falla la conexión directa, el servidor permanece sin conexión.",
   "server.settings.email": "Correo",
   "server.settings.emailDescription":
     "Muestra la página de Correo a todos los miembros y revisa los buzones en busca de correo nuevo. Al desactivarlo, las cuentas se conservan.",

@@ -50,6 +50,9 @@ export async function routeCustomLanSettings(
       throw new HttpError(400, error instanceof Error ? error.message : "Invalid preferred LAN settings.");
     }
     const { version, state } = await runCauseEffect(control.stageRemotePreferredLan(parsed));
+    // Network switching is NOT triggered on localhost HTTP finish/close — it waits for the
+    // remote client's explicit /preferred-lan/apply confirmation (or rolls back on timeout).
+    // If the HTTP response stream closes prematurely before completing, roll back immediately.
     const onResponseClose = () => {
       if (!response.writableFinished) {
         void runCauseEffect(

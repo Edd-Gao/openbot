@@ -390,9 +390,6 @@ export const messages = {
   "server.settings.backgroundCompactionDescription":
     "Claude 和 Pi 助手会在工作时准备压缩，这样长对话无需等待压缩。每次准备的压缩都会多一次模型调用。",
   "server.settings.backgroundCompactionLoadFailed": "无法加载该服务器的后台压缩设置。",
-  "server.settings.directOnly": "仅限直连",
-  "server.settings.directOnlyDescription":
-    "此电脑将重新连接此服务器，不使用 TURN 或 TeamRelay。直连失败时，此服务器保持离线。",
   "server.settings.email": "邮件",
   "server.settings.emailDescription": "向所有成员显示邮件页面，并检查邮箱中的新邮件。关闭后账户仍会保留。",
   "server.settings.emailDefault": "默认邮箱",

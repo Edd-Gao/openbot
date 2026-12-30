@@ -1,4 +1,5 @@
 import { SIGNAL_PROTOCOL_VERSION } from "@openbot/contracts/signal-protocol/messages";
+import { TEAM_BULK_SIGNAL_CHANNEL } from "@openbot/team-client/bulk-webrtc-pool";
 import { afterEach, assert, expect, it, vi } from "vitest";
 
 const relay = vi.hoisted(() => ({ connect: vi.fn() }));
@@ -34,7 +35,7 @@ afterEach(() => {
   relay.connect.mockReset();
 });
 
-async function host(mode: "host" | "strict" | "client" = "host", directOnly = false) {
+async function host(mode: "host" | "strict" | "client" = "host") {
   vi.useFakeTimers();
   Object.assign(page, { setTimeout, clearTimeout });
   vi.stubGlobal("window", page);
@@ -66,7 +67,7 @@ async function host(mode: "host" | "strict" | "client" = "host", directOnly = fa
   };
   const connections: FakeConnection[] = [];
   class FakeConnection {
-    constructor(readonly config: RTCConfiguration) {
+    constructor() {
       connections.push(this);
     }
     sctp = { transport: { iceTransport: ice } };
@@ -89,28 +90,25 @@ async function host(mode: "host" | "strict" | "client" = "host", directOnly = fa
     async createOffer(_options?: RTCOfferOptions) {
       return { sdp: "v=0\r\n" };
     }
-    readonly channels: { readyState: string; onopen?: () => void }[] = [];
     createDataChannel() {
-      const channel = Object.assign(new EventTarget(), { close: vi.fn(), readyState: "connecting" });
-      this.channels.push(channel);
-      return channel;
+      return Object.assign(new EventTarget(), { close: vi.fn() });
     }
     setLocalDescription() {}
     addIceCandidate = vi.fn();
     close = vi.fn();
+    ondatachannel = (_event: unknown) => {};
     onicecandidate = (_event: unknown) => {};
   }
   vi.stubGlobal("RTCPeerConnection", FakeConnection);
   port.onmessage({
     data: {
       type: "connect",
-      directOnly,
       peer: mode === "client" ? "client" : "host",
       preferredLanOnly: mode === "strict",
       peerId: "host",
       signalUrl: "wss://example.invalid",
       token: "ticket",
-      iceTransportPolicy: directOnly ? "relay" : "all",
+      iceTransportPolicy: "all",
       preferredLanAddresses: ["192.168.1.3"],
     },
   });
@@ -144,12 +142,7 @@ async function host(mode: "host" | "strict" | "client" = "host", directOnly = fa
       sdp: `m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=ice-ufrag:${connectionId}\r\na=${candidate} ufrag ${connectionId}\r\n`,
     });
   if (mode === "client") {
-    await frame({
-      type: "ready",
-      connectionId: "first",
-      resumeToken: "resume",
-      iceServers: [{ urls: "turn:example.invalid:3478", username: "example", credential: "example" }],
-    });
+    await frame({ type: "ready", connectionId: "first", resumeToken: "resume", iceServers: [] });
   } else {
     await ready("first");
     await offer("first");
@@ -310,6 +303,9 @@ it("sends only the configured host candidate and blocks remote ICE in strict mod
   const { connections, candidate, sent, trickle, ice, messages } = await host("strict");
   const peer = connections[0];
   assert.isDefined(peer);
+  const close = vi.fn();
+  peer.ondatachannel({ channel: { label: TEAM_BULK_SIGNAL_CHANNEL, close } });
+  expect(close).toHaveBeenCalledOnce();
   expect(peer.remoteDescription).toMatchObject({ sdp: expect.not.stringContaining("candidate:") });
   await trickle("first", candidate);
   const allowed = candidate.replace("192.168.1.4", "192.168.1.3");
@@ -370,99 +366,4 @@ it.each(["success", "failure"])("restarts ICE once on the replacement socket aft
   expect(frames().some((message) => message.type === "disconnect")).toBe(false);
   expect(messages.some(({ type }) => type === "peer-disconnected")).toBe(false);
   expect(peer.close).not.toHaveBeenCalled();
-});
-
-it("keeps native local ICE and rejects remote relay candidates through restart", async () => {
-  const { connections, sent, frame, trickle, candidate, messages } = await host("client", true);
-  const pc = connections[0];
-  assert.isDefined(pc);
-  expect(pc.config).toMatchObject({ iceServers: [], iceTransportPolicy: "all" });
-  const local = candidate.replace("192.168.1.4", "198.18.0.1");
-  pc.onicecandidate({ candidate: { candidate: local } });
-  expect(sent.join(" ")).toContain(local);
-  const blocked = candidate.replace("typ host", "typ relay");
-  await frame({ type: "answer", connectionId: "first", channel: "team", sdp: `v=0\r\na=${blocked}\r\n` });
-  expect(pc.remoteDescription).toMatchObject({ sdp: "v=0\r\n" });
-  for (const line of [
-    blocked,
-    local,
-    candidate.replace("typ host", "typ srflx"),
-    candidate.replace("typ host", "typ prflx"),
-    candidate.replace("192.168.1.4", "2001:db8::1"),
-  ])
-    await trickle("first", line);
-  expect(pc.addIceCandidate).not.toHaveBeenCalled();
-  await trickle("first", candidate);
-  expect(pc.addIceCandidate).toHaveBeenCalledOnce();
-  await frame({ type: "team-relay-grant", connectionId: "first", grant: `r_${"a".repeat(43)}` });
-  await frame({ type: "ice-restart", connectionId: "first", channel: "team" });
-  await vi.advanceTimersByTimeAsync(2000);
-  expect(pc.restartIce).toHaveBeenCalledOnce();
-  expect(relay.connect.getMockImplementation()).toBeUndefined();
-  expect(sent.join(" ")).not.toMatch(/turn-refresh|team-relay-request/);
-  pc.connectionState = "failed";
-  pc.onconnectionstatechange();
-  await vi.advanceTimersByTimeAsync(0);
-  const metrics = messages.filter((m) => m.type === "ice-metrics");
-  expect(JSON.stringify(metrics)).toContain("remote.trickle.rejected.reasonRelay");
-  expect(JSON.stringify(metrics)).not.toMatch(/198\.18|192\.168|candidate:|example.invalid/);
-});
-
-it("invalidates prepared ICE and restores normal gathering when disabled", async () => {
-  const { connections } = await host("client");
-  const command = { peerId: "host", signalUrl: "wss://example.invalid", iceTransportPolicy: "all" };
-  port.onmessage({ data: { ...command, type: "disconnect" } });
-  port.onmessage({ data: { ...command, type: "prepare-signal" } });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(connections).toHaveLength(2);
-  const warm = connections[1];
-  assert.isDefined(warm);
-  expect(warm.config.iceServers).toHaveLength(1);
-  port.onmessage({ data: { ...command, type: "prepare-signal", directOnly: true } });
-  expect(warm.close).toHaveBeenCalledOnce();
-  port.onmessage({ data: { ...command, type: "prepare-signal" } });
-  expect(connections).toHaveLength(2);
-});
-
-it("changes one live server in both directions and keeps file traffic on its direct connection", async () => {
-  const { connections, frame, sockets, sent } = await host("client");
-  const first = connections[0];
-  assert.isDefined(first);
-  const iceServers = [{ urls: "turn:example.invalid:3478", username: "mock", credential: "mock" }];
-  async function connect(peerId: string, directOnly?: boolean) {
-    port.onmessage({
-      data: {
-        type: "connect",
-        peerId,
-        peer: "client",
-        signalUrl: "wss://example.invalid",
-        token: "test",
-        iceTransportPolicy: "all",
-        directOnly,
-      },
-    });
-    sockets.at(-1)?.dispatchEvent(new Event("open"));
-    await frame({ type: "ready", connectionId: peerId, resumeToken: "resume", iceServers });
-    const pc = connections.at(-1);
-    assert.isDefined(pc);
-    return pc;
-  }
-  const other = await connect("other");
-  expect(other.config.iceServers).toEqual(iceServers);
-  sent.length = 0;
-  const direct = await connect("host", true);
-  expect(first.close).toHaveBeenCalledOnce();
-  expect(direct.config.iceServers).toEqual([]);
-  expect(sent.join(" ")).not.toContain("teamRelay");
-  for (const channel of direct.channels) {
-    channel.readyState = "open";
-    channel.onopen?.();
-  }
-  expect(direct.channels).toHaveLength(4);
-  const restored = await connect("host", false);
-  expect(direct.close).toHaveBeenCalledOnce();
-  expect(restored.config.iceServers).toEqual(iceServers);
-  expect(sent.join(" ")).toContain("teamRelay");
-  expect(other.close).not.toHaveBeenCalled();
-  expect(other.setConfiguration).not.toHaveBeenCalled();
 });

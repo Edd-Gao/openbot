@@ -9,14 +9,12 @@ import {
   type IceCandidateTally,
   iceCandidateTallyText,
   iceServerErrorDetail,
-  isIceMetricKey,
   knownIceCandidateRoute,
 } from "@openbot/team-client/ice-diagnostics";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { BrowserWindow, MessageChannelMain, type MessagePortMain, webContents } from "electron";
 import { z } from "zod";
 import { RemoteWorkflowError, remoteCall, remoteDecode } from "./remote-service-effects";
-import type { TraceSpan } from "./trace-file";
 
 export type TeamWebRtcChannel = "rpc" | "events" | "files" | "desktop";
 
@@ -67,8 +65,6 @@ interface TeamWebRtcBridgeEvents {
 }
 
 interface TeamWebRtcBridgeOptions {
-  directOnly?: (peerId: string) => boolean;
-  recordIceTrace?: (span: TraceSpan) => void;
   developmentUrl?: string | null | undefined;
   iceTransportPolicy?: "all" | "relay";
   prepareWindow?: () => void;
@@ -112,14 +108,6 @@ const bridgeMessageSchema = z
     url: z.string().optional(),
     errorCode: z.number().int().optional(),
     errorText: z.string().optional(),
-    iceSession: z.string().uuid().optional(),
-    iceStage: z
-      .enum(["failed", "connected", "changed", "applied", "checking", "closed", "error", "disconnected", "complete"])
-      .optional(),
-    iceMetrics: z
-      .record(z.string().refine(isIceMetricKey), z.number().int().min(0).max(2147483647))
-      .refine((value) => Object.keys(value).length <= 1024)
-      .optional(),
     routePolicy: z.enum(["openbot", "private", "preferred-only"]).optional(),
     routeStatus: z.enum(["selected", "blocked", "no-configured-candidate"]).optional(),
     hostAddress: z.string().max(253).optional(),
@@ -198,20 +186,13 @@ type BridgeCommand =
       token: string;
       peer: "host" | "client";
       iceTransportPolicy: "all" | "relay";
-      directOnly?: boolean;
       privateNetwork?: boolean;
       preferredLanAddresses?: string[];
       preferredLanOnly?: boolean;
       waitForHost?: boolean;
       appVersion?: string;
     }
-  | {
-      type: "prepare-signal";
-      directOnly?: boolean;
-      peerId: string;
-      signalUrl: string;
-      iceTransportPolicy: "all" | "relay";
-    }
+  | { type: "prepare-signal"; peerId: string; signalUrl: string; iceTransportPolicy: "all" | "relay" }
   | { type: "move-signal"; peerId: string; signalUrl: string; token: string }
   | {
       type: "set-private-network";
@@ -242,7 +223,6 @@ const LIVENESS_INTERVAL_MS = 30_000;
 const LIVENESS_MISSES = 2;
 const IDLE_TEARDOWN_MS = 2 * 60_000;
 
-const iceLogger = createOpenBotLogger("team-ice-metrics");
 const logger = createOpenBotLogger("team-webrtc-bridge");
 
 export interface TeamWebRtcLinkReading {
@@ -305,7 +285,6 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
     yield* this.#command({
       type: "connect",
       ...input,
-      ...(input.peer === "client" && this.#options.directOnly?.(input.peerId) ? { directOnly: true } : {}),
       iceTransportPolicy,
       ...(input.peer === "host" && hostedAppVersion ? { appVersion: hostedAppVersion } : {}),
     });
@@ -341,7 +320,6 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
       Effect.andThen(() =>
         this.#command({
           type: "prepare-signal",
-          ...(this.#options.directOnly?.(peerId) ? { directOnly: true } : {}),
           signalUrl,
           peerId,
           iceTransportPolicy: this.#options.iceTransportPolicy ?? "all",
@@ -439,7 +417,6 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
   }).bind(this);
 
   getIceServers(peerId: string): IceServer[] {
-    if (this.#options.directOnly?.(peerId)) return [];
     return structuredClone(this.#iceServers.get(peerId) ?? []);
   }
 
@@ -667,28 +644,6 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
   });
 
   #handleMessage(message: BridgeMessage): void {
-    if (
-      message.type === "ice-metrics" &&
-      message.iceMetrics &&
-      message.iceSession &&
-      message.side &&
-      message.iceStage
-    ) {
-      const summary = JSON.stringify({
-        session: message.iceSession,
-        side: message.side,
-        stage: message.iceStage,
-        counts: message.iceMetrics,
-      });
-      iceLogger.warn(`WebRTC ICE ${summary}`);
-      this.#options.recordIceTrace?.({
-        kind: "connect",
-        name: "webrtc-ice",
-        durationMs: message.iceMetrics.elapsedMs ?? 0,
-        outcome: summary,
-      });
-      return;
-    }
     if ((message.type === "command-complete" || message.type === "command-error") && message.commandId) {
       const pending = this.#pending.get(message.commandId);
       if (!pending) return;

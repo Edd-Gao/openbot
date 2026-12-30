@@ -199,7 +199,6 @@ import { Deferred, Effect, Exit, Layer, Option, Result, Scope, Semaphore } from 
 import { withoutLocationSuffix } from "../backend/workspace-paths";
 import type { CentralAuthOperationError } from "./central-auth-effects";
 import type { RemoteInvitePreview } from "./central-auth-records";
-import type { ClientDirectOnly } from "./client-direct-only";
 import { ComputerActivityReport } from "./computer-activity-report";
 import { contentDispositionFileName } from "./content-disposition";
 import type { HostedServerDesktopService } from "./hosted-server-service";
@@ -330,7 +329,6 @@ interface RemoteServerManagerOptions {
   allowLocalDevelopmentInvites?: boolean;
   selfHostedApiOrigin?: string | undefined;
   appVersion?: string;
-  directOnly?: ClientDirectOnly;
   webrtcTransport?: TeamWebRtcClientTransport;
   getLocalHostId?: () => string | null;
   isOwnerSignedOutHere?: (serverId: string) => boolean;
@@ -443,7 +441,6 @@ export class RemoteServerManager extends EventEmitter<RemoteServerEvents> {
   #duplicateIds = retryOperationIds(randomUUID);
   readonly #hostRestartAway = new Map<string, number>();
   readonly #hostWaitReported = new Set<string>();
-  readonly #directOnly: ClientDirectOnly | undefined;
   readonly #webrtcTransport: TeamWebRtcClientTransport | null;
   readonly #workflowSpotSends = new Map<string, WorkflowSpotControl | null>();
   readonly #getLocalHostId: () => string | null;
@@ -509,7 +506,6 @@ export class RemoteServerManager extends EventEmitter<RemoteServerEvents> {
       allowLocalDevelopmentApiUrl: this.#allowLocalDevelopmentInvites,
       selfHostedApiOrigin: options.selfHostedApiOrigin,
     };
-    this.#directOnly = options.directOnly;
     this.#webrtcTransport = options.webrtcTransport ?? null;
     this.#removedLocalHostId = options.removedLocalHostId ?? null;
     this.#getLocalHostId = options.getLocalHostId ?? (() => null);
@@ -1918,40 +1914,6 @@ export class RemoteServerManager extends EventEmitter<RemoteServerEvents> {
     },
     (operation) => this.#owned(operation),
   ).bind(this);
-
-  getClientDirectOnly(serverId: string) {
-    return this.#store.find(serverId)?.transport === "webrtc-v2" ? (this.#directOnly?.enabled(serverId) ?? null) : null;
-  }
-
-  readonly setClientDirectOnly = Effect.fn("RemoteManager.setClientDirectOnly")(function* (
-    this: RemoteServerManager,
-    serverId: string,
-    enabled: boolean,
-  ) {
-    const transport = this.#webrtcTransport;
-    if (!transport || !this.#directOnly || this.getClientDirectOnly(serverId) === null)
-      return yield* new RemoteWorkflowError({ cause: new Error(sourceText("error.remote.webRtcUnavailable")) });
-    const changed = yield* this.#directOnly
-      .set(serverId, enabled)
-      .pipe(Effect.mapError(({ cause }) => new RemoteWorkflowError({ cause })));
-    if (changed && this.getClientDirectOnly(serverId) !== null) {
-      this.sync.offline(serverId);
-      yield* transport.resetRoute(serverId);
-      if (this.getClientDirectOnly(serverId) === null) return null;
-      this.#events.transportDisconnected(serverId);
-      this.#events.clearReconnectBackoff(serverId);
-      if (
-        this.#events.isReconnectSuspended(serverId) ||
-        this.#connections.hostedSleepFor(serverId) === "sleeping" ||
-        this.#connections.statusFor(serverId).hostedIssue
-      )
-        return this.getClientDirectOnly(serverId);
-      this.#connections.setState(serverId, "connecting");
-      this.#emitChanged();
-      this.#background(this.retryConnection(serverId));
-    }
-    return this.getClientDirectOnly(serverId);
-  }).bind(this);
 
   readonly retryConnection = Effect.fn("RemoteManager.retryConnection")(
     function* (

@@ -46,7 +46,6 @@ const MAIN_LOG_PREFIXES = [
   "linux-gpu",
   "agent-folders",
   "team-webrtc-host",
-  "team-ice-metrics",
 ] as const;
 
 const pendingLogAppends = new Set<Fiber.Fiber<void>>();

@@ -2436,10 +2436,6 @@ export const IPC_ENDPOINTS = {
     previewInvite: request<JoinServerInput, InvitePreview>()("servers:preview-invite"),
     takePendingInvite: request<undefined, string | null>()("servers:take-pending-invite"),
     login: request<LoginServerInput, ServerSummary>()("servers:login"),
-    getClientDirectOnly: request<string, boolean | null>()("servers:get-client-direct-only"),
-    setClientDirectOnly: request<{ serverId: string; enabled: boolean }, boolean | null>()(
-      "servers:set-client-direct-only",
-    ),
     retryConnection: request<string, ServerSummary>()("servers:retry-connection"),
     remove: request<string, void>()("servers:remove"),
     getPresence: request<undefined, TeamPresenceSnapshot>()("servers:get-presence"),

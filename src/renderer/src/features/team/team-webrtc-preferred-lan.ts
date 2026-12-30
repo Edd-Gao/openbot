@@ -34,10 +34,6 @@ export function isStrictLanPairAllowed(
   );
 }
 
-export function canUseTeamRelay(route: {
-  directOnly?: boolean;
-  privateNetwork: boolean;
-  preferredLanOnly: boolean;
-}): boolean {
-  return !route.directOnly && !route.privateNetwork && !route.preferredLanOnly;
+export function canUseTeamRelay(route: { privateNetwork: boolean; preferredLanOnly: boolean }): boolean {
+  return !route.privateNetwork && !route.preferredLanOnly;
 }
