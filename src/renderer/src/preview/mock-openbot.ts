@@ -145,6 +145,7 @@ import {
   DEFAULT_REMOTE_SESSION_REUSE_PREFERENCE,
   DEFAULT_RETENTION_POLICY,
   DEFAULT_SKILL_LEARNING_MODE,
+  DEFAULT_SMALL_PAYMENT_POLICY,
   DEFAULT_TRANSPARENT_WINDOW,
   DEFAULT_VOICE_MODEL_ID,
   type DirectConversationSnapshot,
@@ -155,6 +156,7 @@ import {
   decodeContextCompactionSizeUpdate,
   decodeMachineAlertSettings,
   decodeRetentionPolicy,
+  decodeSmallPaymentPolicy,
   defaultProviderModel,
   type ExternalLinkBrowsers,
   type ExternalLinkPreference,
@@ -203,8 +205,10 @@ import {
   parseAgentAccessChange,
   parseBrowserProxyAddress,
   parseMediaApprovalCreditsUpdate,
+  parsePreferredLanHostUpdate,
   parseProviderModelVisibilityChange,
   parseSetMcpAccessInput,
+  parseSmallPaymentPolicyUpdate,
   providerEnvironmentProblem,
   type QueueDelivery,
   type QueuedMessageReceipt,
@@ -227,6 +231,7 @@ import {
   type SidebarLayoutSnapshot,
   type SidebarPinsSnapshot,
   type SkillLearningPreference,
+  type SmallPaymentPolicy,
   sameCustomProviderOrigin,
   savedCustomModelId,
   type TerminalOutput,
@@ -621,6 +626,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
   let cacheExpiryCompaction: CacheExpiryCompactionSetting = { ...DEFAULT_CACHE_EXPIRY_COMPACTION };
   let backgroundCompaction: BackgroundCompactionSetting = { ...DEFAULT_BACKGROUND_COMPACTION };
   let appStudio: AppStudioSetting = { ...DEFAULT_APP_STUDIO };
+  let smallPaymentPolicy: SmallPaymentPolicy = clone(DEFAULT_SMALL_PAYMENT_POLICY);
   let promptSuggestions: PromptSuggestionsSetting = { ...DEFAULT_PROMPT_SUGGESTIONS };
   let voiceAudioProviders: string[] = [];
   let defaultMeetModel: MeetModelId = DEFAULT_VOICE_MODEL_ID;
@@ -1800,8 +1806,8 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
     chooseExternalLinkApp: async () => ({ name: "Orion", path: "/Applications/Orion.app" }),
     onExternalLinkFallback: () => () => undefined,
     getRemoteNetworkRoute: async () => clone(remoteNetworkRoute),
-    setRemoteNetworkRoute: async ({ route }) => {
-      remoteNetworkRoute = { ...remoteNetworkRoute, route };
+    setRemoteNetworkRoute: async (change) => {
+      remoteNetworkRoute = { ...remoteNetworkRoute, ...change };
       return clone(remoteNetworkRoute);
     },
     getAgentDefaults: async () => clone(agentDefaults),
@@ -4712,6 +4718,49 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
         if (typeof enabled !== "boolean") throw new Error("Invalid App Studio setting.");
         appStudio = { enabled };
         return clone(appStudio);
+      },
+      getPreferredLanSettings: async () => clone(remoteNetworkRoute),
+      setPreferredLanSettings: async (input) => {
+        const parsed = parsePreferredLanHostUpdate(input);
+        remoteNetworkRoute = {
+          ...remoteNetworkRoute,
+          preferredLanAddresses: parsed.preferredLanAddresses,
+          preferredLanOnly: parsed.preferredLanOnly,
+        };
+        return clone(remoteNetworkRoute);
+      },
+      getSmallPaymentPolicy: async () => clone(smallPaymentPolicy),
+      setSmallPaymentPolicy: async (patch) => {
+        const parsed = parseSmallPaymentPolicyUpdate(patch);
+        if (parsed.expectedRevision !== undefined && parsed.expectedRevision !== smallPaymentPolicy.revision) {
+          throw new Error(
+            `Small payment policy changed concurrently (expected revision ${parsed.expectedRevision}, current revision ${smallPaymentPolicy.revision}).`,
+          );
+        }
+        let nextAgents = smallPaymentPolicy.allowedAgentIds;
+        if (parsed.allowedAgentIds !== undefined) {
+          nextAgents = parsed.allowedAgentIds;
+        } else if (parsed.addAllowedAgentIds !== undefined || parsed.removeAllowedAgentIds !== undefined) {
+          const set = new Set(smallPaymentPolicy.allowedAgentIds);
+          for (const id of parsed.addAllowedAgentIds ?? []) set.add(id);
+          for (const id of parsed.removeAllowedAgentIds ?? []) set.delete(id);
+          nextAgents = [...set];
+        }
+        const {
+          expectedRevision: _expectedRevision,
+          addAllowedAgentIds: _addAllowedAgentIds,
+          removeAllowedAgentIds: _removeAllowedAgentIds,
+          allowedAgentIds: _allowedAgentIds,
+          ...scalar
+        } = parsed;
+        smallPaymentPolicy = decodeSmallPaymentPolicy({
+          ...smallPaymentPolicy,
+          ...scalar,
+          allowedAgentIds: nextAgents,
+          revision: smallPaymentPolicy.revision + 1,
+          updatedAt: new Date().toISOString(),
+        });
+        return clone(smallPaymentPolicy);
       },
       getPromptSuggestions: async () => clone(promptSuggestions),
       setPromptSuggestions: async (enabled) => {

@@ -407,6 +407,9 @@ export const messages = {
   "server.settings.backgroundCompactionDescription":
     "סוכני Claude ו-Pi מכינים כיווץ בזמן שהם עובדים, כך שצ׳אט ארוך לא מחכה לו. כל כיווץ מוכן הוא קריאה נוספת למודל.",
   "server.settings.backgroundCompactionLoadFailed": "לא ניתן לטעון את הגדרת הכיווץ ברקע של השרת הזה.",
+  "server.settings.directOnly": "חיבורים ישירים בלבד",
+  "server.settings.directOnlyDescription":
+    "חיבור מחדש של המחשב הזה לשרת הזה ללא TURN או TeamRelay. אם החיבור הישיר נכשל, השרת נשאר במצב לא מקוון.",
   "server.settings.email": "דואר",
   "server.settings.emailDescription":
     "הצג את דף הדואר לכל החברים, ובדוק אם יש דואר חדש בתיבות. כשמכבים אותו, החשבונות נשארים.",

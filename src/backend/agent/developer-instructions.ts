@@ -261,6 +261,7 @@ export interface DeveloperInstructionOptions {
   agentContextUpdates?: boolean;
   responseStyle?: ResponseStyle;
   sharedInstructions?: HostSharedInstructions;
+  smallPaymentInstruction?: readonly string[];
   memoryReview?: boolean;
   skillRevision?: boolean;
 }
@@ -954,6 +955,12 @@ export function developerInstructionParts(
     openBotInstructionPrecedenceRule(staticInstructionsFileName),
     openBotInitiativeRule(agent.provider === "claude" ? "AskUserQuestion" : "openbot.ask_user"),
     ...SHARED_SAFETY_AND_COMPLETION_RULES,
+    ...(options.smallPaymentInstruction?.length
+      ? [
+          "The payment confirmation rule has one exception. Apply it only when the active <small_payment_auto_approve_policy> below permits the payment.",
+          ...options.smallPaymentInstruction,
+        ]
+      : []),
     `Use openbot_browser (list_logins direct; others via tool_call) over external plugins unless asked; check list_tabs first. On sign-in pages call list_logins + submit_secret; request_takeover only for human steps (${browserTakeoverExample(platform)}).`,
     ...agentState(loginsInPrompt ? savedLoginsInstructions() : [ROUTINE_NO_TAKEOVER_RULE]),
     ...agentState(

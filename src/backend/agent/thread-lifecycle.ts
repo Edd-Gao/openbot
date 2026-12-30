@@ -115,6 +115,11 @@ import { newestFiles, REFUSED_SOUND_NOTE, refusedFilesNote } from "./refused-fil
 import { sessionSettingsIdentity } from "./session-settings";
 import type { SkillInstallSource } from "./skill-learning";
 import {
+  isSmallPaymentSessionEligible,
+  type SmallPaymentPolicyRuntimeSnapshot,
+  smallPaymentInstructionSection,
+} from "./small-payment-policy";
+import {
   isArchivedThreadError,
   isCodexHistoryLocked,
   isCodexThreadInUse,
@@ -402,6 +407,7 @@ export interface ThreadLifecycleOptions {
   computerUseForegroundInput?: boolean;
   responseStyle?: () => ResponseStyle;
   sharedInstructions?: () => HostSharedInstructions;
+  smallPaymentPolicy?: () => SmallPaymentPolicyRuntimeSnapshot;
   memoryReview: () => boolean;
   skillRevision: () => boolean;
   sectionTeammates: (agentId: string) => SectionTeammates | null;
@@ -442,6 +448,11 @@ export class ThreadLifecycle {
   readonly #computerUseForegroundInput: boolean;
   readonly #responseStyle: () => ResponseStyle;
   readonly #sharedInstructions: () => HostSharedInstructions;
+  readonly #smallPaymentPolicy: (() => SmallPaymentPolicyRuntimeSnapshot) | undefined;
+  readonly #givenSmallPaymentFingerprint = new Map<string, string>();
+  readonly #givenSmallPaymentActive = new Set<string>();
+  readonly #everHadSmallPaymentPolicy = new Set<string>();
+  readonly #driftedSmallPaymentSessions = new Map<string, string>();
   readonly #memoryReview: () => boolean;
   readonly #skillRevision: () => boolean;
   readonly #sectionTeammates: (agentId: string) => SectionTeammates | null;
@@ -507,6 +518,7 @@ export class ThreadLifecycle {
     this.#computerUseForegroundInput = options.computerUseForegroundInput ?? false;
     this.#responseStyle = options.responseStyle ?? (() => DEFAULT_RESPONSE_STYLE);
     this.#sharedInstructions = options.sharedInstructions ?? (() => EMPTY_HOST_SHARED_INSTRUCTIONS);
+    this.#smallPaymentPolicy = options.smallPaymentPolicy;
     this.#memoryReview = options.memoryReview;
     this.#skillRevision = options.skillRevision;
     this.#sectionTeammates = options.sectionTeammates;
@@ -1051,7 +1063,8 @@ export class ThreadLifecycle {
       if (
         this.#conversation.loadedClientFor(session.externalSessionId) !== client ||
         client.mustResume?.(session.externalSessionId) ||
-        this.#turnContextChanged(client, session.externalSessionId, turnContext)
+        this.#turnContextChanged(client, session.externalSessionId, turnContext) ||
+        this.#smallPaymentPolicyChanged(session.externalSessionId)
       ) {
         yield* this.#releaseFromOtherClient(session.externalSessionId, client);
         const resumed = yield* Effect.result(this.resumeThread(currentAgent, client, session.externalSessionId));
@@ -1350,7 +1363,7 @@ export class ThreadLifecycle {
     client: AgentClient,
   ) {
     const publicThreadId = yield* this.#store.ensureThreadId(owner.id).pipe(toThreadOperationFailed);
-    const { mcpServers, params } = yield* this.#startParams(owner, client, publicThreadId);
+    const { mcpServers, params } = yield* this.#startParams(owner, client, publicThreadId, true);
     const response = yield* client
       .request(
         "thread/start",
@@ -1386,6 +1399,7 @@ export class ThreadLifecycle {
     this.#conversation.unbindThread(externalThreadId);
     this.#conversation.unloadThread(externalThreadId);
     this.#givenTurnContext.delete(externalThreadId);
+    this.#forgetSmallPaymentPolicyState(externalThreadId);
     this.#compaction.forgetThread(externalThreadId);
     this.#pendingHandoffs.delete(externalThreadId);
     this.#routineSources.delete(externalThreadId);
@@ -1429,6 +1443,8 @@ export class ThreadLifecycle {
     owner: AgentSummary,
     client: AgentClient,
     publicThreadId: string,
+    transientRoutine = false,
+    smallPaymentSnapshot?: SmallPaymentPolicyRuntimeSnapshot | null,
   ) {
     const agent = this.withThreadFolders(owner, publicThreadId);
     yield* checkAgentFolders(agent);
@@ -1481,6 +1497,7 @@ export class ThreadLifecycle {
         [...new Set([...workspace.runtimeWorkspaceRoots.slice(2), ...unwritableAgentFolders(agent)])],
         this.#mcpTaskThread(publicThreadId),
         this.#conversation.isExecutionThread(publicThreadId),
+        this.#smallPaymentInstructionForThread(agent, publicThreadId, transientRoutine, smallPaymentSnapshot),
       ),
       ...(this.#agentContextUpdates(client) ? { agentContextInSession: true, instructionsFileInSession: true } : {}),
       serviceName: "openbot",
@@ -1498,8 +1515,12 @@ export class ThreadLifecycle {
   ) {
     const refreshAtStart = this.#pendingRuntimeRefreshes.get(owner.id);
     const givenContext = yield* this.#turnContextKey(owner, client, publicThreadId);
+    const smallPaymentSnapshot = this.#smallPaymentPolicy?.() ?? null;
+    const givenPolicyFingerprint = smallPaymentSnapshot?.fingerprint ?? null;
+    const givenPolicyActive =
+      this.#smallPaymentInstructionForThread(owner, publicThreadId, false, smallPaymentSnapshot) !== undefined;
     const { agent, mcpServers, toolRuntimes, own, environment, proxy, instructionsFile, params } =
-      yield* this.#startParams(owner, client, publicThreadId);
+      yield* this.#startParams(owner, client, publicThreadId, false, smallPaymentSnapshot);
     const mcpSet = this.#mcpSetFingerprint(mcpServers, toolRuntimes);
     const sessions = this.#store.database.listProviderSessions(publicThreadId);
     const previousSession = sessions.at(-1);
@@ -1581,6 +1602,7 @@ export class ThreadLifecycle {
       return yield* prepared.failure;
     }
     this.#rememberTurnContext(client, externalThreadId, givenContext);
+    this.#rememberSmallPaymentPolicy(externalThreadId, givenPolicyFingerprint, givenPolicyActive);
     this.#conversation.bindThread(externalThreadId, agent.id, publicThreadId);
     this.#conversation.markThreadLoaded(externalThreadId, client);
     this.#conversation.ensureSnapshot(agent.id, publicThreadId);
@@ -1921,6 +1943,7 @@ export class ThreadLifecycle {
       this.#passwordVaultConnected(),
       file && [file.fileName, file.text, file.truncated],
       agentContextKey,
+      this.#smallPaymentPolicy?.().fingerprint ?? null,
     ]);
   }).bind(this);
 
@@ -1985,6 +2008,73 @@ export class ThreadLifecycle {
   #turnContextChanged(client: AgentClient, externalThreadId: string, current: string): boolean {
     const given = this.#givenTurnContext.get(externalThreadId);
     return client.turnContext === true && given !== undefined && given !== current;
+  }
+
+  sessionHasSmallPaymentPolicy(externalThreadId: string): boolean {
+    return this.#givenSmallPaymentActive.has(externalThreadId) || this.#everHadSmallPaymentPolicy.has(externalThreadId);
+  }
+
+  sessionSmallPaymentFingerprint(externalThreadId: string): string | null {
+    const driftedPrior = this.#driftedSmallPaymentSessions.get(externalThreadId);
+    if (driftedPrior !== undefined) return driftedPrior;
+    return this.#givenSmallPaymentFingerprint.get(externalThreadId) ?? null;
+  }
+
+  clearSmallPaymentPolicyDrift(externalThreadId: string): void {
+    this.#driftedSmallPaymentSessions.delete(externalThreadId);
+  }
+
+  #forgetSmallPaymentPolicyState(externalThreadId: string): void {
+    this.#givenSmallPaymentFingerprint.delete(externalThreadId);
+    this.#givenSmallPaymentActive.delete(externalThreadId);
+    this.#everHadSmallPaymentPolicy.delete(externalThreadId);
+    this.#driftedSmallPaymentSessions.delete(externalThreadId);
+  }
+
+  #rememberSmallPaymentPolicy(externalThreadId: string, fingerprint: string | null, active: boolean): void {
+    const previousActive = this.#givenSmallPaymentActive.has(externalThreadId);
+    const previousFingerprint = this.#givenSmallPaymentFingerprint.get(externalThreadId) ?? null;
+    if (previousActive && previousFingerprint !== null && previousFingerprint !== fingerprint) {
+      this.#driftedSmallPaymentSessions.set(externalThreadId, previousFingerprint);
+    }
+    if (fingerprint !== null) this.#givenSmallPaymentFingerprint.set(externalThreadId, fingerprint);
+    else this.#givenSmallPaymentFingerprint.delete(externalThreadId);
+    if (active) {
+      this.#givenSmallPaymentActive.add(externalThreadId);
+      this.#everHadSmallPaymentPolicy.add(externalThreadId);
+    } else {
+      this.#givenSmallPaymentActive.delete(externalThreadId);
+    }
+  }
+
+  #smallPaymentPolicyChanged(externalThreadId: string): boolean {
+    if (!this.#smallPaymentPolicy) return false;
+    const given = this.#givenSmallPaymentFingerprint.get(externalThreadId);
+    if (given === undefined) return false;
+    return given !== this.#smallPaymentPolicy().fingerprint;
+  }
+
+  #smallPaymentInstructionForThread(
+    agent: AgentSummary,
+    publicThreadId: string,
+    transientRoutine = false,
+    providedSnapshot?: SmallPaymentPolicyRuntimeSnapshot | null,
+  ): readonly string[] | undefined {
+    const snapshot = providedSnapshot === undefined ? this.#smallPaymentPolicy?.() : providedSnapshot;
+    if (!snapshot) return undefined;
+    const eligible = isSmallPaymentSessionEligible(snapshot.policy, {
+      agentId: agent.id,
+      isRoutineThread: this.#hooks.isRoutineThread(publicThreadId),
+      isChannelThread:
+        this.#channelForThread(publicThreadId) !== null || this.#conversation.channelForThread(publicThreadId) !== null,
+      isSideThread: this.#runsBesideOwnChat(agent, publicThreadId),
+      transientRoutine,
+    });
+    if (!eligible) return undefined;
+    return smallPaymentInstructionSection(snapshot.policy, snapshot.fxCache, snapshot.evaluatedAtMs, {
+      policyPath: snapshot.policyPath,
+      fxCachePath: snapshot.fxCachePath,
+    });
   }
 
   #runsBesideOwnChat(agent: AgentSummary, publicThreadId: string): boolean {
@@ -2220,6 +2310,7 @@ export class ThreadLifecycle {
     folders: readonly string[],
     mcpTask: boolean,
     reactionsRefused: boolean,
+    smallPaymentInstruction?: readonly string[],
   ): DynamicRecord {
     const memoryEnabled = agentOpenBotMemoryActive(agent);
     const externalMemory = agentExternalMemory(agent);
@@ -2242,6 +2333,7 @@ export class ThreadLifecycle {
       computerUseForegroundInput: this.#computerUseForegroundInput,
       responseStyle: isGameStudioProfile(agent.description) ? ("natural" as const) : this.#responseStyle(),
       sharedInstructions: this.#sharedInstructions(),
+      ...(smallPaymentInstruction?.length ? { smallPaymentInstruction } : {}),
       memoryReview: this.#memoryReview(),
       skillRevision: this.#skillRevision(),
       memoryLimit: this.#memories.limit(),
@@ -2386,6 +2478,7 @@ export class ThreadLifecycle {
     owner: AgentSummary,
     client: AgentClient,
     externalThreadId: string,
+    smallPaymentSnapshot = this.#smallPaymentPolicy?.() ?? null,
   ): Effect.fn.Return<{ mcpServers: readonly McpServerConfig[]; params: DynamicRecord }, ThreadOperationFailed> {
     const publicThreadId = this.#conversation.publicThreadId(owner.id, externalThreadId);
     const agent = this.withThreadFolders(owner, publicThreadId);
@@ -2426,6 +2519,7 @@ export class ThreadLifecycle {
         [...new Set([...workspace.runtimeWorkspaceRoots.slice(2), ...unwritableAgentFolders(agent)])],
         this.#mcpTaskThread(publicThreadId),
         this.#conversation.isExecutionThread(publicThreadId),
+        this.#smallPaymentInstructionForThread(agent, publicThreadId, false, smallPaymentSnapshot),
       ),
       ...(client.provider === "codex" ? {} : { dynamicTools: visibleDynamicTools(client.provider) }),
       ...(yield* this.codexConfigEffect(
@@ -2454,7 +2548,16 @@ export class ThreadLifecycle {
     const publicThreadId = this.#conversation.publicThreadId(agent.id, externalThreadId);
     const givenContext = yield* this.#turnContextKey(agent, client, publicThreadId);
     yield* this.#approvalsReviewers.refresh(client);
-    const { mcpServers, params: threadParams } = yield* this.#resumeParams(agent, client, externalThreadId);
+    const smallPaymentSnapshot = this.#smallPaymentPolicy?.() ?? null;
+    const givenPolicyFingerprint = smallPaymentSnapshot?.fingerprint ?? null;
+    const givenPolicyActive =
+      this.#smallPaymentInstructionForThread(agent, publicThreadId, false, smallPaymentSnapshot) !== undefined;
+    const { mcpServers, params: threadParams } = yield* this.#resumeParams(
+      agent,
+      client,
+      externalThreadId,
+      smallPaymentSnapshot,
+    );
     const routine = this.#hooks.isRoutineThread(publicThreadId);
     if (!routine) this.#conversation.registerChatSession(externalThreadId);
     const sessionParams = {
@@ -2481,6 +2584,7 @@ export class ThreadLifecycle {
       response = retried.success;
     } else response = resumed.success;
     this.#rememberTurnContext(client, externalThreadId, givenContext);
+    this.#rememberSmallPaymentPolicy(externalThreadId, givenPolicyFingerprint, givenPolicyActive);
     this.#conversation.markThreadLoaded(externalThreadId, client);
     this.#recordSessionComputerUse(externalThreadId, mcpServers);
     this.#keepSessionStart(externalThreadId, "resumed");
@@ -2628,6 +2732,7 @@ export class ThreadLifecycle {
     this.#givenTurnContext.delete(externalThreadId);
     this.#sessionsWithoutComputerUse.delete(externalThreadId);
     this.#sessionsWithRetiredApps.delete(externalThreadId);
+    this.#forgetSmallPaymentPolicyState(externalThreadId);
     this.#compaction.forgetThread(externalThreadId);
     this.#pendingHandoffs.delete(externalThreadId);
     this.#routineSources.delete(externalThreadId);
@@ -2848,6 +2953,7 @@ export class ThreadLifecycle {
     this.#sessionsWithoutComputerUse.delete(externalThreadId);
     this.#sessionsWithRetiredApps.delete(externalThreadId);
     if (!resumes) yield* this.#releaseMcpToolSessions(externalThreadId);
+    this.#forgetSmallPaymentPolicyState(externalThreadId);
     if (!client?.releaseThread) return;
     yield* client
       .releaseThread(externalThreadId, resumes)

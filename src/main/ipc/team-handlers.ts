@@ -25,6 +25,7 @@ import { handler, type IpcGroupHandlers, payloadHandler } from "./define-ipc-gro
 import { routeToServer } from "./route-to-server";
 import { scopedHandler, scopedQueryHandler } from "./scoped-handler";
 import {
+  parseClientDirectOnly,
   parseCreateTeamInvite,
   parseDirectTyping,
   parseHostConfig,
@@ -110,6 +111,12 @@ export function teamIpcHandlers({
       previewInvite: payloadHandler(parseJoinServer, (request) => runCauseEffect(remoteServers.previewInvite(request))),
       takePendingInvite: handler(takePendingInvite),
       login: payloadHandler(parseLoginServer, (request) => runCauseEffect(remoteServers.login(request))),
+      getClientDirectOnly: payloadHandler(stringPayload("serverId"), (serverId) =>
+        remoteServers.getClientDirectOnly(serverId),
+      ),
+      setClientDirectOnly: payloadHandler(parseClientDirectOnly, ({ serverId, enabled }) =>
+        runCauseEffect(remoteServers.setClientDirectOnly(serverId, enabled)),
+      ),
       retryConnection: payloadHandler(stringPayload("serverId"), (serverId) =>
         runCauseEffect(
           (localServers?.startStopped(serverId) ?? Effect.succeed(null)).pipe(

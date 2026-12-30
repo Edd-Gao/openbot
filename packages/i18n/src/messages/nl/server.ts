@@ -413,6 +413,9 @@ export const messages = {
     "Claude- en Pi-agents bereiden een compressie voor terwijl ze werken, zodat een lange chat er niet op wacht. Elke voorbereide compressie is een extra modelaanroep.",
   "server.settings.backgroundCompactionLoadFailed":
     "De instelling voor comprimeren op de achtergrond van deze server kon niet worden geladen.",
+  "server.settings.directOnly": "Alleen directe verbindingen",
+  "server.settings.directOnlyDescription":
+    "Verbind deze computer opnieuw met deze server zonder TURN of TeamRelay. Als de directe verbinding mislukt, blijft de server offline.",
   "server.settings.email": "E-mail",
   "server.settings.emailDescription":
     "Toon de e-mailpagina aan alle leden en controleer de mailboxen op nieuwe mail. Als je het uitzet, blijven de accounts bewaard.",

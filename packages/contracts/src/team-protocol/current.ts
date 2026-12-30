@@ -173,6 +173,7 @@ import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "./conversation-unread-from-
 import { CREDITS_HOLD_OWN_CAPABILITY } from "./credits-hold-own-v1";
 import { CRM_CAPABILITY } from "./crm-v1";
 import { CUSTOM_AGENTS_CAPABILITY } from "./custom-agents-v1";
+import { CUSTOM_LAN_SETTINGS_CAPABILITY } from "./custom-lan-settings-v1";
 import { CUSTOM_PROVIDER_ALL_MODELS_CAPABILITY } from "./custom-provider-all-models-v1";
 import { CUSTOM_PROVIDER_EDIT_CAPABILITY } from "./custom-provider-edit-v1";
 import { CUSTOM_PROVIDER_HARNESS_CHOICE_CAPABILITY } from "./custom-provider-harness-choice-v1";
@@ -1403,6 +1404,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [FILE_RANGES_CAPABILITY, V10],
   [DASHBOARD_BUTTONS_CAPABILITY, V10],
   [DASHBOARD_CARD_TABS_CAPABILITY, V10],
+  [CUSTOM_LAN_SETTINGS_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);
@@ -1431,6 +1433,7 @@ export const TEAM_CLIENT_ONLY_CAPABILITIES: ReadonlySet<string> = new Set<string
   AGENT_THREAD_NAMING_CAPABILITY,
   DASHBOARD_BUTTONS_CAPABILITY,
   DASHBOARD_CARD_TABS_CAPABILITY,
+  CHANNEL_STOPPED_WORK_CAPABILITY,
 ]);
 export const TEAM_HOST_ONLY_CAPABILITIES: ReadonlySet<string> = new Set<string>([
   OUTLOOK_MCP_CAPABILITY,
@@ -1449,6 +1452,7 @@ export const TEAM_HOST_ONLY_CAPABILITIES: ReadonlySet<string> = new Set<string>(
   FILE_RANGES_CAPABILITY,
   EMAIL_DOMAIN_RULES_CAPABILITY,
   OWNER_TRANSFER_CAPABILITY,
+  TEAM_BROWSER_VIEW_FRAME_SIZE_CAPABILITY,
 ]);
 export const TEAM_HOST_CAPABILITIES: readonly TeamCurrentCapability[] = TEAM_CURRENT_CAPABILITIES.filter(
   (capability) => !TEAM_CLIENT_ONLY_CAPABILITIES.has(capability),

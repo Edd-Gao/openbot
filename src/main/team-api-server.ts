@@ -332,6 +332,7 @@ import {
   WORKFLOWS_TELEGRAM_DIRECT_CAPABILITY,
 } from "@openbot/contracts/team-protocol/current";
 import { CUSTOM_AGENTS_CAPABILITY } from "@openbot/contracts/team-protocol/custom-agents-v1";
+import { CUSTOM_LAN_SETTINGS_CAPABILITY } from "@openbot/contracts/team-protocol/custom-lan-settings-v1";
 import { CUSTOM_PROVIDER_ALL_MODELS_CAPABILITY } from "@openbot/contracts/team-protocol/custom-provider-all-models-v1";
 import { CUSTOM_PROVIDER_EDIT_CAPABILITY } from "@openbot/contracts/team-protocol/custom-provider-edit-v1";
 import { CUSTOM_PROVIDER_HARNESS_CHOICE_CAPABILITY } from "@openbot/contracts/team-protocol/custom-provider-harness-choice-v1";
@@ -785,6 +786,7 @@ import { routeConversationFiles } from "./team-api/route-conversation-files";
 import { routeConversationUnreadFrom } from "./team-api/route-conversation-unread-from";
 import { routeCrm } from "./team-api/route-crm";
 import { routeCustomAgents } from "./team-api/route-custom-agents";
+import { routeCustomLanSettings } from "./team-api/route-custom-lan-settings";
 import { routeCustomWidgets } from "./team-api/route-custom-widgets";
 import { dashboardAgentShown, routeDashboard } from "./team-api/route-dashboard";
 import { routeDashboardPages } from "./team-api/route-dashboard-pages";
@@ -2212,6 +2214,7 @@ export class TeamApiServer {
       if ((await routeCacheExpiryCompaction(context, this.#options.admin)) === "handled") return;
       if ((await routeBackgroundCompaction(context, this.#options.admin)) === "handled") return;
       if ((await routeAppStudio(context, this.#options.admin)) === "handled") return;
+      if ((await routeCustomLanSettings(context, this.#options.admin)) === "handled") return;
       if ((await routePromptSuggestions(context, this.#options.admin)) === "handled") return;
       if ((await routeMediaApprovalCredits(context, this.#options.admin)) === "handled") return;
       if ((await routeGoogleAppsUsage(context, this.#options.admin)) === "handled") return;
@@ -4686,6 +4689,7 @@ export class TeamApiServer {
         if (capability === BACKGROUND_COMPACTION_CAPABILITY)
           return this.#options.admin?.backgroundCompaction !== undefined;
         if (capability === APP_STUDIO_SETTING_CAPABILITY) return this.#options.admin?.appStudio !== undefined;
+        if (capability === CUSTOM_LAN_SETTINGS_CAPABILITY) return this.#options.admin?.customLanSettings !== undefined;
         if (capability === PROMPT_SUGGESTION_CAPABILITY) return this.#options.admin?.promptSuggestions !== undefined;
         if (capability === MEDIA_APPROVAL_CREDITS_CAPABILITY)
           return this.#options.admin?.mediaApprovalCredits !== undefined;

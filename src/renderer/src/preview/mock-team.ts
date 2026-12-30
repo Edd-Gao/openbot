@@ -60,6 +60,7 @@ export function createMockTeam(
   emitAgentEvent: (event: AgentEvent) => void,
   readAgents: () => ClientAgentSummary[],
 ) {
+  const directOnly = new Set<string>();
   let servers = clone(options.servers ?? STORY_SERVERS);
   const presence = clone(options.presence ?? STORY_PRESENCE);
   let directThreads = clone(options.directThreads ?? STORY_DIRECT_THREADS);
@@ -221,6 +222,12 @@ export function createMockTeam(
       const server = servers.find((candidate) => candidate.id === input.serverId);
       if (!server) throw new Error("Server not found");
       return clone(server);
+    },
+    getClientDirectOnly: async (serverId) => directOnly.has(serverId),
+    setClientDirectOnly: async ({ serverId, enabled }) => {
+      if (enabled) directOnly.add(serverId);
+      else directOnly.delete(serverId);
+      return enabled;
     },
     retryConnection: async (serverId) => {
       const server = servers.find((candidate) => candidate.id === serverId);

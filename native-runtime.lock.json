@@ -323,7 +323,7 @@
       "licenseSha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
       "patch": {
         "path": "vendor/remote-desktop/patches/sunshine-v2026.516.143833-openbot.patch",
-        "sha256": "be5a60394184ac25db4a71fab62e6875d4becb678b27fdc4aac236cde53307b7"
+        "sha256": "227c465a392c86a5923a320599966716b79687c54f788f878cb5623fb2685df5"
       },
       "overrides": [],
       "submodules": {
@@ -365,7 +365,7 @@
       "licenseSha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b",
       "patch": {
         "path": "vendor/remote-desktop/patches/moonlight-web-stream-v2.10.0-openbot.patch",
-        "sha256": "4616c6f593f8804a75a940fa7388f6279193942d6388fa396e7ddfb00d9b70ee"
+        "sha256": "497411d38a723ee1763e647bc99622d39f43235aa19f8465d3c97a362e1de324"
       },
       "overrides": [],
       "submodules": {},
@@ -390,31 +390,7 @@
       "win32-x64": ["sunshine.exe", "web-server.exe", "streamer.exe"],
       "linux-x64": ["sunshine", "web-server", "streamer"]
     },
-    "releaseArtifacts": {
-      "darwin-arm64": {
-        "asset": "remote-desktop-runtime-darwin-arm64.tar.gz",
-        "sha256": "befb18dc19ff7a177e13cae8d8dd1a4874e186a853763518d2185fc5b2a8d623"
-      },
-      "darwin-x64": {
-        "asset": "remote-desktop-runtime-darwin-x64.tar.gz",
-        "sha256": "fbf1840543eac8731db5ff0712007edcf4b91738c6076b02967d9ca4522bbebf"
-      },
-      "win32-x64": {
-        "asset": "remote-desktop-runtime-win32-x64.tar.gz",
-        "sha256": "a6a86619097e5fd0ad85b8cf4071c2d46b703f629888d183c8938cd0c0cc978f"
-      },
-      "linux-x64": {
-        "asset": "remote-desktop-runtime-linux-x64.tar.gz",
-        "sha256": "1aae17784f0ddc04068d612bc7258781f79a7e6bbd4da3dce7d7acb068d261ba"
-      }
-    },
-    "artifactRelease": {
-      "repository": "openbot-hub/openbot",
-      "tag": "remote-desktop-runtime-ab016f9c475435544eeceab738c7790f0cfd3e0a1ed1b1a30ed9904f13dc4bba",
-      "inputDigest": "ab016f9c475435544eeceab738c7790f0cfd3e0a1ed1b1a30ed9904f13dc4bba",
-      "manifestAsset": "remote-desktop-runtime-manifest.json",
-      "manifestSha256": "025f00d5cf2624c4fa1b8b157c55703c21022cc48e375e5cd2e1f6ed650e2848"
-    }
+    "releaseArtifacts": {}
   },
   "bun": {
     "registry": "https://registry.npmjs.org",

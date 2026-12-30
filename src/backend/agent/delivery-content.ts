@@ -54,6 +54,7 @@ import {
 } from "./routine-quiet-runs";
 import { COMPLETE_ROUTINE_TOOL } from "./routine-tools";
 import { pendingSkillSuggestionNote } from "./skill-suggestion";
+import { SMALL_PAYMENT_TURN_BLOCKED_NOTE } from "./small-payment-policy";
 
 export function callMessageId(
   prefix: "agent-attachments" | "visual-reply" | "window-backdrop",
@@ -280,6 +281,8 @@ export interface DeliveryPromptSources {
   repeatsHandledResult?: boolean;
   channelReturn?: boolean;
   externalChat?: ExternalChatReader | null;
+  smallPaymentTurnBlocked?: boolean;
+  smallPaymentTurnNote?: string | null;
   meetingContext?: string | undefined;
   taskReport?: TaskReportState | null;
   taskReportWaiting?: readonly string[];
@@ -1189,6 +1192,8 @@ export function deliveryPromptInput(context: DeliveryContext, sources: DeliveryP
   const linkedPictures = new Set(
     managedAttachments.filter(({ kind }) => kind === "image").slice(INPUT_LIMITS.inlineMessagePictures),
   );
+  if (sources.smallPaymentTurnNote) notes.unshift(sources.smallPaymentTurnNote);
+  else if (sources.smallPaymentTurnBlocked) notes.unshift(SMALL_PAYMENT_TURN_BLOCKED_NOTE);
   if (managedAttachments.length) {
     text += `${ATTACHED_FILES_HEADER}${managedAttachments.map((item) => `- ${item.name}: ${item.path}`).join("\n")}`;
     if (managedAttachments.some((item) => item.previewKind === "pdf"))

@@ -59,6 +59,11 @@ export function parseReadDirectConversationPage(value: unknown): ReadDirectConve
   };
 }
 
+export function parseClientDirectOnly(value: unknown) {
+  if (!isObject(value) || !isBoolean(value.enabled)) throw new Error("Invalid direct connection setting.");
+  return { serverId: requireString(value.serverId, "serverId", INPUT_LIMITS.identifier), enabled: value.enabled };
+}
+
 export function parseHostConfig(value: unknown): ConfigureHostInput {
   if (!isObject(value)) throw new Error("Host configuration is required.");
   const serverName = requireString(value.serverName, "serverName", INPUT_LIMITS.serverName);

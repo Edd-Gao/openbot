@@ -378,6 +378,9 @@ export const messages = {
   "server.settings.backgroundCompactionDescription":
     "เอเจนต์ Claude และ Pi จะเตรียมการบีบอัดระหว่างทำงาน แชทที่ยาวจึงไม่ต้องรอ การบีบอัดที่เตรียมไว้แต่ละครั้งคือการเรียกโมเดลเพิ่มอีกหนึ่งครั้ง",
   "server.settings.backgroundCompactionLoadFailed": "ไม่สามารถโหลดการตั้งค่าการบีบอัดเบื้องหลังของเซิร์ฟเวอร์นี้ได้",
+  "server.settings.directOnly": "เชื่อมต่อโดยตรงเท่านั้น",
+  "server.settings.directOnlyDescription":
+    "เชื่อมต่อคอมพิวเตอร์นี้กับเซิร์ฟเวอร์นี้อีกครั้งโดยไม่ใช้ TURN หรือ TeamRelay หากเชื่อมต่อโดยตรงไม่สำเร็จ เซิร์ฟเวอร์จะยังออฟไลน์",
   "server.settings.email": "อีเมล",
   "server.settings.emailDescription": "แสดงหน้าอีเมลให้สมาชิกทุกคน และตรวจหาอีเมลใหม่ในกล่องจดหมาย เมื่อปิด บัญชีจะยังคงอยู่",
   "server.settings.emailDefault": "กล่องจดหมายเริ่มต้น",

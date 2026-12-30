@@ -391,6 +391,9 @@ export const messages = {
   "server.settings.backgroundCompactionDescription":
     "Claude 和 Pi 助手會在工作時準備壓縮，這樣長對話無需等待壓縮。每次準備的壓縮都會多一次模型呼叫。",
   "server.settings.backgroundCompactionLoadFailed": "無法載入該伺服器的背景壓縮設定。",
+  "server.settings.directOnly": "僅限直連",
+  "server.settings.directOnlyDescription":
+    "此電腦將重新連接此伺服器，不使用 TURN 或 TeamRelay。直連失敗時，此伺服器保持離線。",
   "server.settings.email": "郵件",
   "server.settings.emailDescription": "向所有成員顯示郵件頁面，並檢查電子郵件中的新郵件。關閉後帳戶仍會保留。",
   "server.settings.emailDefault": "預設電子郵件",

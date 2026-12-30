@@ -405,6 +405,9 @@ export const messages = {
     "Claude- und Pi-Agenten bereiten eine Komprimierung vor, während sie arbeiten, damit ein langer Chat nicht darauf wartet. Jede vorbereitete Komprimierung ist ein weiterer Modellaufruf.",
   "server.settings.backgroundCompactionLoadFailed":
     "Die Einstellung für die Komprimierung im Hintergrund konnte für diesen Server nicht geladen werden.",
+  "server.settings.directOnly": "Nur direkte Verbindungen",
+  "server.settings.directOnlyDescription":
+    "Diesen Computer ohne TURN oder TeamRelay erneut mit diesem Server verbinden. Ohne direkte Verbindung bleibt der Server offline.",
   "server.settings.email": "E-Mail",
   "server.settings.emailDescription":
     "Die E-Mail-Seite allen Mitgliedern zeigen und die Postfächer auf neue Mails prüfen. Beim Ausschalten bleiben die Konten erhalten.",

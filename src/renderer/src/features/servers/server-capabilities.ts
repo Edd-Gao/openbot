@@ -167,6 +167,7 @@ export function serverSupportsCapability(
       capability === "cache-expiry-compaction-v1" ||
       capability === "background-compaction-v1" ||
       capability === "app-studio-setting-v1" ||
+      capability === "custom-lan-settings-v1" ||
       capability === "prompt-suggestion-v1" ||
       capability === "media-approval-credits-v1" ||
       capability === "google-apps-usage-v1" ||

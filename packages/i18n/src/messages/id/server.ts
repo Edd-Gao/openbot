@@ -462,6 +462,9 @@ export const messages = {
   "server.settings.backgroundCompactionDescription":
     "Agen Claude dan Pi menyiapkan pemadatan sambil bekerja agar obrolan panjang tidak perlu menunggu. Setiap persiapan pemadatan memerlukan satu panggilan tambahan ke model.",
   "server.settings.backgroundCompactionLoadFailed": "Gagal memuat pengaturan pemadatan di latar belakang server ini.",
+  "server.settings.directOnly": "Hanya koneksi langsung",
+  "server.settings.directOnlyDescription":
+    "Hubungkan kembali komputer ini ke server ini tanpa TURN atau TeamRelay. Jika koneksi langsung gagal, server tetap offline.",
   "server.settings.email": "Email",
   "server.settings.emailDescription":
     "Tampilkan halaman Email kepada semua anggota dan periksa kotak surat untuk mencari email baru. Akun tetap tersimpan saat fitur ini dinonaktifkan.",

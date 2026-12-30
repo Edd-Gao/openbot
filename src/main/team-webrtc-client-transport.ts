@@ -1132,6 +1132,11 @@ export class TeamWebRtcClientTransport extends EventEmitter<TeamWebRtcClientTran
     );
   });
 
+  readonly resetRoute = (hostId: string): Effect.Effect<void, RemoteWorkflowError> =>
+    this.#owned(Effect.suspend(() => this.#close(hostId, this.#shutdownDisposition(hostId)))).pipe(
+      Effect.withSpan("TeamWebRtcClient.resetRoute"),
+    );
+
   readonly disconnect = (hostId: string): Effect.Effect<void, RemoteWorkflowError> =>
     this.#owned(this.#close(hostId, "end")).pipe(Effect.withSpan("TeamWebRtcClient.disconnect"));
 

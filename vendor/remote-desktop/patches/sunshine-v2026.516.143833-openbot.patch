@@ -69,7 +69,7 @@ index 42a5dbe1..9ef25249 100644
 +target_compile_features(openbot-setup-test PRIVATE cxx_std_20)
 +target_link_libraries(openbot-setup-test PRIVATE nlohmann_json::nlohmann_json ${APP_KIT_LIBRARY} ${APP_SERVICES_LIBRARY})
 diff --git a/package-lock.json b/package-lock.json
-index f8381b16..73e2e0f8 100644
+index f8381b1..ee53b60 100644
 --- a/package-lock.json
 +++ b/package-lock.json
 @@ -12,109 +12,42 @@
@@ -79,7 +79,7 @@ index f8381b16..73e2e0f8 100644
 -        "vue": "3.5.34",
 -        "vue-i18n": "11.4.2",
 +        "vue": "3.5.43",
-+        "vue-i18n": "11.4.22",
++        "vue-i18n": "11.4.25",
          "vue3-simple-icons": "16.10.0"
        },
        "devDependencies": {
@@ -87,7 +87,7 @@ index f8381b16..73e2e0f8 100644
          "@vitejs/plugin-vue": "6.0.7",
          "serve": "14.2.6",
 -        "vite": "6.4.2",
-+        "vite": "^6.4.6",
++        "vite": "6.4.6",
          "vite-plugin-ejs": "1.7.0"
        }
      },
@@ -261,17 +261,17 @@ index f8381b16..73e2e0f8 100644
 -      "version": "11.4.2",
 -      "resolved": "https://registry.npmjs.org/@intlify/core-base/-/core-base-11.4.2.tgz",
 -      "integrity": "sha512-7fpuCcVmeLv2T9qHsARqGvh8xt+sV2fH+Q+gMHFwB/rPXzo85DpbJFKn7dBH1L5p0c2cSh2DW+2h/64EKrISmA==",
-+      "version": "11.4.22",
-+      "resolved": "https://registry.npmjs.org/@intlify/core-base/-/core-base-11.4.22.tgz",
-+      "integrity": "sha512-qEdP+gpuppvC2oKjVr8yZso1E7CuIvArQViule5b6n27ZAQb1QJ7LdiWI7mosMBxNCIobJXw6KBgQWvX7CmHVg==",
++      "version": "11.4.25",
++      "resolved": "https://registry.npmjs.org/@intlify/core-base/-/core-base-11.4.25.tgz",
++      "integrity": "sha512-sGAkDj2IT/2uqvPHkaVsjAHZhR9OeXt76PMndBXXfcNALO8YsOe96rou0VxQq4kYJKjBwVnnjwufldZOCYbXLQ==",
        "license": "MIT",
        "dependencies": {
 -        "@intlify/devtools-types": "11.4.2",
 -        "@intlify/message-compiler": "11.4.2",
 -        "@intlify/shared": "11.4.2"
-+        "@intlify/devtools-types": "11.4.22",
-+        "@intlify/message-compiler": "11.4.22",
-+        "@intlify/shared": "11.4.22"
++        "@intlify/devtools-types": "11.4.25",
++        "@intlify/message-compiler": "11.4.25",
++        "@intlify/shared": "11.4.25"
        },
        "engines": {
 -        "node": ">= 16"
@@ -285,15 +285,15 @@ index f8381b16..73e2e0f8 100644
 -      "version": "11.4.2",
 -      "resolved": "https://registry.npmjs.org/@intlify/devtools-types/-/devtools-types-11.4.2.tgz",
 -      "integrity": "sha512-3u8EN1kB6EMSi96KXs5k7a8y2X2g4+h3X6iwVZU47cP4n+mTuq//WMjG588BzSp/2XQ/dTXo2BLUXX+XS+PNfA==",
-+      "version": "11.4.22",
-+      "resolved": "https://registry.npmjs.org/@intlify/devtools-types/-/devtools-types-11.4.22.tgz",
-+      "integrity": "sha512-zRzElvuCD+j8Sv+LQBf1X8Ve7G61gQUw4WwHDbrxoY1+3FrnRZ1kMgWKGDNyG/qMntwa31h+bQZ3sRTkCqrgMQ==",
++      "version": "11.4.25",
++      "resolved": "https://registry.npmjs.org/@intlify/devtools-types/-/devtools-types-11.4.25.tgz",
++      "integrity": "sha512-9jkIHw261L3v9GpqS/AcouzYQ8tSw1Njch6fitwwA5qcllIjGxuG169YRfd3qYVXxAFQf4QNw62vgnOymurO8A==",
        "license": "MIT",
        "dependencies": {
 -        "@intlify/core-base": "11.4.2",
 -        "@intlify/shared": "11.4.2"
-+        "@intlify/core-base": "11.4.22",
-+        "@intlify/shared": "11.4.22"
++        "@intlify/core-base": "11.4.25",
++        "@intlify/shared": "11.4.25"
        },
        "engines": {
 -        "node": ">= 16"
@@ -307,14 +307,15 @@ index f8381b16..73e2e0f8 100644
 -      "version": "11.4.2",
 -      "resolved": "https://registry.npmjs.org/@intlify/message-compiler/-/message-compiler-11.4.2.tgz",
 -      "integrity": "sha512-a6CDSGSMTGrg0BjD97x8TBYPf7qQMDlZipJ6UDfv/pd4OIym8TMlHu3MsH0bTNnRdAG2D6EFEykIgiQPqvtTkA==",
-+      "version": "11.4.22",
-+      "resolved": "https://registry.npmjs.org/@intlify/message-compiler/-/message-compiler-11.4.22.tgz",
-+      "integrity": "sha512-X3ButMf+8TvO8kks3xA17tglGeiFLwA2S3TkxHxurRLpz8NpDlN2t9pjHdImKtmjruB6B9I+WgkDWz00zDYkTw==",
++      "version": "11.4.25",
++      "resolved": "https://registry.npmjs.org/@intlify/message-compiler/-/message-compiler-11.4.25.tgz",
++      "integrity": "sha512-VKvQSW5AcdoeUy7hJGSmtWqU5gtSX8JdRjeNvWhUVWmIXKWrBcQYKyffmtZAqdWBtLR4xXNS8ZXkUqlN3XtCUw==",
        "license": "MIT",
        "dependencies": {
 -        "@intlify/shared": "11.4.2",
-+        "@intlify/shared": "11.4.22",
-         "source-map-js": "^1.0.2"
+-        "source-map-js": "^1.0.2"
++        "@intlify/shared": "11.4.25",
++        "source-map-js": "^1.2.2"
        },
        "engines": {
 -        "node": ">= 16"
@@ -328,9 +329,9 @@ index f8381b16..73e2e0f8 100644
 -      "version": "11.4.2",
 -      "resolved": "https://registry.npmjs.org/@intlify/shared/-/shared-11.4.2.tgz",
 -      "integrity": "sha512-NzpHbguRCsOHDwxmlBa9qu/imc+/QWgsYUaK6FZeNC0wK8QfAbhqrktEp/haVzxU1aikH8IX4ytD+mfFEMi/9A==",
-+      "version": "11.4.22",
-+      "resolved": "https://registry.npmjs.org/@intlify/shared/-/shared-11.4.22.tgz",
-+      "integrity": "sha512-RHAe7pwIYDt+AkQs9xQBdMLrux7+O4R8p3FKC47ewpEGhKqNzzJ2vkQ4gApAF/LMzj80nRUwIwQDn0uF/sgnqQ==",
++      "version": "11.4.25",
++      "resolved": "https://registry.npmjs.org/@intlify/shared/-/shared-11.4.25.tgz",
++      "integrity": "sha512-Q60EqIc54FZHxMNgsud9FwQywPwhCzcB02OTfD8s4popoZn6AV24sV8MQkDzBb0Ll27v3YBp4KGwbbjnEsFEag==",
        "license": "MIT",
        "engines": {
 -        "node": ">= 16"
@@ -1120,17 +1121,17 @@ index f8381b16..73e2e0f8 100644
 -      "version": "11.4.2",
 -      "resolved": "https://registry.npmjs.org/vue-i18n/-/vue-i18n-11.4.2.tgz",
 -      "integrity": "sha512-sADDeKXqAGsPX6tK3t3y2ZiMpbVWN12tG+MhTiJ06rVoh58eGtM4wFyw3uWGbVkXByVp9Ne/AP+nSSzI+J9OAQ==",
-+      "version": "11.4.22",
-+      "resolved": "https://registry.npmjs.org/vue-i18n/-/vue-i18n-11.4.22.tgz",
-+      "integrity": "sha512-ATfJU6iSSKnUYXubiwH4oScLYIgM2N3KcoqaUD5v5EM2OANePbON7l7CqWsUQhPNHZvszrk9rItqebr8Vo5A5Q==",
++      "version": "11.4.25",
++      "resolved": "https://registry.npmjs.org/vue-i18n/-/vue-i18n-11.4.25.tgz",
++      "integrity": "sha512-JLMXulnebYWaMKxaxZTf50a5x3EQStylAqU8nw3jA3s/x3AcNJwlbyTESN+QbbxbhkXBwMc8xYOZvRoIYhs90w==",
        "license": "MIT",
        "dependencies": {
 -        "@intlify/core-base": "11.4.2",
 -        "@intlify/devtools-types": "11.4.2",
 -        "@intlify/shared": "11.4.2",
-+        "@intlify/core-base": "11.4.22",
-+        "@intlify/devtools-types": "11.4.22",
-+        "@intlify/shared": "11.4.22",
++        "@intlify/core-base": "11.4.25",
++        "@intlify/devtools-types": "11.4.25",
++        "@intlify/shared": "11.4.25",
          "@vue/devtools-api": "^6.5.0"
        },
        "engines": {
@@ -1171,7 +1172,7 @@ index f8381b16..73e2e0f8 100644
    }
  }
 diff --git a/package.json b/package.json
-index f95d49f9..cb5fe0e7 100644
+index f95d49f..b9f6d0c 100644
 --- a/package.json
 +++ b/package.json
 @@ -13,15 +13,20 @@
@@ -1181,7 +1182,7 @@ index f95d49f9..cb5fe0e7 100644
 -    "vue": "3.5.34",
 -    "vue-i18n": "11.4.2",
 +    "vue": "3.5.43",
-+    "vue-i18n": "11.4.22",
++    "vue-i18n": "11.4.25",
      "vue3-simple-icons": "16.10.0"
    },
    "devDependencies": {
@@ -1189,7 +1190,7 @@ index f95d49f9..cb5fe0e7 100644
      "@vitejs/plugin-vue": "6.0.7",
      "serve": "14.2.6",
 -    "vite": "6.4.2",
-+    "vite": "^6.4.6",
++    "vite": "6.4.6",
      "vite-plugin-ejs": "1.7.0"
 +  },
 +  "overrides": {
@@ -5176,3 +5177,29 @@ index 568aae41..1e1cb4ea 100644
      ],
      root: resolve(assetsSrcPath),
      build: {
+diff --git a/cmake/dependencies/Boost_Sunshine.cmake b/cmake/dependencies/Boost_Sunshine.cmake
+index f0ff9a7..403369a 100644
+--- a/cmake/dependencies/Boost_Sunshine.cmake
++++ b/cmake/dependencies/Boost_Sunshine.cmake
+@@ -72,6 +72,8 @@ if(NOT Boost_FOUND)
+                 Boost
+                 URL ${BOOST_URL}
+                 URL_HASH ${BOOST_HASH}
++                PATCH_COMMAND ${CMAKE_COMMAND} "-Dboost_source=<SOURCE_DIR>" -P
++                    "${CMAKE_CURRENT_LIST_DIR}/Patch_Boost_Locale.cmake"
+                 SYSTEM  # requires CMake 3.25+
+                 OVERRIDE_FIND_PACKAGE  # requires CMake 3.24+, but we have a macro to handle it for other versions
+         )
+diff --git a/cmake/dependencies/Patch_Boost_Locale.cmake b/cmake/dependencies/Patch_Boost_Locale.cmake
+new file mode 100644
+index 0000000..60bcda4
+--- /dev/null
++++ b/cmake/dependencies/Patch_Boost_Locale.cmake
+@@ -0,0 +1,7 @@
++# Boost 1.89 includes locale.hpp alongside the locale subdirectory.
++set(locale_cmake "${boost_source}/libs/locale/CMakeLists.txt")
++file(READ "${locale_cmake}" contents)
++string(REPLACE [[include/boost/locale" PREFIX "headers"]] [[include/boost" PREFIX "headers"]] patched "${contents}")
++if(NOT contents STREQUAL patched)
++    file(WRITE "${locale_cmake}" "${patched}")
++endif()

@@ -349,7 +349,13 @@ import { CustomEndpoints, MODEL_REMOVED_RETURN_CAUSE, toEndpointChangeFailed } f
 import type { AgentCustomWidgets } from "./agent/custom-widget-tools";
 import type { AgentDashboardPages } from "./agent/dashboard-page-tools";
 import type { AgentDashboard } from "./agent/dashboard-tools";
-import { agentNamesById, type QueuedWait, requestPreview, type TagReferenceSource } from "./agent/delivery-content";
+import {
+  agentNamesById,
+  CURRENT_MESSAGE_SEPARATOR,
+  type QueuedWait,
+  requestPreview,
+  type TagReferenceSource,
+} from "./agent/delivery-content";
 import { DeltaBuffer } from "./agent/delta-buffer";
 import type { SectionTeammates } from "./agent/developer-instructions";
 import { DrainScheduler, type TurnInputHooks } from "./agent/drain-scheduler";
@@ -504,6 +510,11 @@ import type { AgentSidebar, AgentSidebarUnpin } from "./agent/sidebar-tools";
 import { SilentTurns } from "./agent/silent-turns";
 import type { SkillInstallSource, SkillLearner } from "./agent/skill-learning";
 import type { LocalSkillTools } from "./agent/skill-tools";
+import {
+  evaluateSmallPaymentTurnNote,
+  type SmallPaymentDeliveryContext,
+  type SmallPaymentPolicyRuntimeSnapshot,
+} from "./agent/small-payment-policy";
 import { SPOKEN_TEXT_METHOD, SpokenReplies } from "./agent/spoken-replies";
 import type { NewChatStart } from "./agent/start-new-chat-tool";
 import type { StoppedProgram } from "./agent/stopped-programs";
@@ -842,6 +853,7 @@ export interface AgentServiceOptions {
   appLinks?: (() => AgentAppLinks | null) | undefined;
   personCanAdminister?: ((personId: string) => boolean) | undefined;
   personRole?: ((personId: string) => TeamRole | null) | undefined;
+  isTrustedOwnerPerson?: ((personId: string | undefined) => boolean) | undefined;
   mcpServerOwners?: McpServerOwnerHooks | undefined;
   sidebarLayout?: AgentSidebar | null;
   sidebarUnpin?: AgentSidebarUnpin | null;
@@ -871,6 +883,7 @@ export interface AgentServiceOptions {
   busyMessageMode?: () => BusyMessageMode;
   responseStyle?: () => ResponseStyle;
   sharedInstructions?: () => HostSharedInstructions;
+  smallPaymentPolicy?: () => SmallPaymentPolicyRuntimeSnapshot;
   agentMemoryLimit?: () => number;
   retention?: AgentRetentionOptions;
   memoryReviewInterval?: () => number;
@@ -1120,6 +1133,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   readonly #personRole: ((personId: string) => TeamRole | null) | undefined;
   readonly #sentFromThisApp: (sender: ConversationMessageSender) => boolean;
   readonly #sentHere = new Set<string>();
+  readonly #isTrustedOwnerPerson: ((personId: string | undefined) => boolean) | undefined;
   readonly #closedQuestionNotes = new Map<string, { threadId: string; titles: readonly string[] }>();
   readonly #queue: QueueControls;
   readonly #attachments: AttachmentGateway;
@@ -1249,6 +1263,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     this.#clientComputer = options.clientComputer ?? null;
     this.#personRole = options.personRole;
     this.#sentFromThisApp = options.sentFromThisApp ?? (() => false);
+    this.#isTrustedOwnerPerson = options.isTrustedOwnerPerson;
     this.#mcpAgentAccess = options.mcpAgentAccess;
     this.#githubConnector = options.githubConnector ?? null;
     this.#sharedInstructions = options.sharedInstructions;
@@ -2559,6 +2574,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       ...(options.computerUseForegroundInput ? { computerUseForegroundInput: true } : {}),
       ...(options.responseStyle ? { responseStyle: options.responseStyle } : {}),
       ...(options.sharedInstructions ? { sharedInstructions: options.sharedInstructions } : {}),
+      ...(options.smallPaymentPolicy ? { smallPaymentPolicy: options.smallPaymentPolicy } : {}),
       memoryReview: () => this.#memoryReview.running(),
       skillRevision: () => options.skillLearning?.() === "automatic",
       sectionTeammates: (agentId) => this.sectionTeammates(agentId),
@@ -2964,13 +2980,39 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
           agentSteersTurns({ provider: agent.provider, model: agent.model }, this.#endpoints.available())
         );
       },
-      steer: (agentId, threadId, turnId, messageId, text) =>
+      steer: (agentId, threadId, turnId, messageId, text, meta) =>
         Effect.gen({ self: this }, function* () {
           this.#turn.keepChannelTurnAnswers(turnId);
           const agent = this.#store.get(agentId);
           const session = agent ? this.#store.database.activeProviderSession(threadId, agent.provider) : null;
           const client = agent ? this.#providers.clientForAgent(agent) : null;
           if (!agent || !session || !client) return "rejected" as const;
+          const smallPaymentTurnNote = (() => {
+            const latestSnapshot = options.smallPaymentPolicy?.();
+            if (!latestSnapshot) return null;
+            const isHumanMember = meta?.authorKind === "member" && !meta.authorId.startsWith("agent:");
+            const delivery: SmallPaymentDeliveryContext = {
+              senderKind: isHumanMember
+                ? "user"
+                : meta?.authorKind === "member"
+                  ? "agent"
+                  : (meta?.authorKind ?? "unknown"),
+              trustedOwner: isHumanMember ? this.#isTrustedOwner(meta.authorId) : false,
+              externalChat: false,
+              channelId: meta?.channelId ?? threadId,
+              isReminder: false,
+              isLiveVoice: false,
+            };
+            return evaluateSmallPaymentTurnNote(latestSnapshot.policy, {
+              agentId: agent.id,
+              deliveries: [delivery],
+              isSideThread: threadId !== agent.threadId,
+              sessionHadSmallPaymentPolicy: this.#threads.sessionHasSmallPaymentPolicy(session.externalSessionId),
+              sessionPolicyFingerprint: this.#threads.sessionSmallPaymentFingerprint(session.externalSessionId),
+              currentPolicyFingerprint: latestSnapshot.fingerprint,
+            });
+          })();
+          const steerText = smallPaymentTurnNote ? `${smallPaymentTurnNote}${CURRENT_MESSAGE_SEPARATOR}${text}` : text;
           const releaseQuestions = Effect.sync(() => this.#attention.releaseForUserMessage(agentId, threadId, turnId));
           const steerFirst = agent.provider === "claude";
           if (!steerFirst) yield* releaseQuestions;
@@ -2984,7 +3026,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
                 ...(steerFirst && this.#attention.asksUserInTurn(agentId, threadId, turnId)
                   ? { waitsForRunningTools: true }
                   : {}),
-                input: [{ type: "text", text }],
+                input: [{ type: "text", text: steerText }],
               },
               decodeRecordResponse,
             )
@@ -3227,6 +3269,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       reading: (provider) => this.#poolReading.has(provider),
     });
     const turnInputHooks: TurnInputHooks = {
+      isTrustedOwner: (memberId) => this.#isTrustedOwner(memberId),
       tagReferences: (agentId, threadId) => this.#tagReferences(agentId, threadId),
       liveVoiceRelayed: (deliveryId) => this.#liveVoiceRelayed.get(deliveryId) ?? null,
       spoken: (deliveryId) => this.#spokenDeliveries.has(deliveryId),
@@ -3268,6 +3311,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         redactMcp: (text) => this.#mcp.redact(text),
         ...turnInputHooks,
         hasMeetingTranscript: (threadId) => this.#meet?.hasTranscript(threadId) ?? false,
+        ...(options.smallPaymentPolicy ? { smallPaymentPolicy: options.smallPaymentPolicy } : {}),
         reminderText: (agent, threadId, ref) => this.followUps.reminderText(agent, threadId, ref),
         reminderFailed: (ref) => this.followUps.reminderFailed(ref),
         restartWakeNote: (threadId) => this.#restartStops.wakeNote(threadId),
@@ -3481,6 +3525,12 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         },
         threadAgent: (agent, threadId) => this.#threadAgent(agent, threadId),
         ...turnInputHooks,
+        externalChat: (deliveryId) => this.messaging?.chatReader(deliveryId) ?? null,
+        sessionHasSmallPaymentPolicy: (externalThreadId) =>
+          this.#threads.sessionHasSmallPaymentPolicy(externalThreadId),
+        sessionSmallPaymentFingerprint: (externalThreadId) =>
+          this.#threads.sessionSmallPaymentFingerprint(externalThreadId),
+        ...(options.smallPaymentPolicy ? { smallPaymentPolicy: options.smallPaymentPolicy } : {}),
         routineRunsTurn: (agent, threadId, turnId) => this.#routineRunsTurn(agent, threadId, turnId),
         runningSession: (agent, threadId, turnId) => this.#runningSession(agent, threadId, turnId),
         asksUserInTurn: (agentId, threadId, turnId, messageId) =>
@@ -13525,6 +13575,11 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
 
   #senderRole(memberId: string | undefined): TeamRole | null {
     return memberId === undefined ? null : (this.#personRole?.(memberId) ?? null);
+  }
+
+  #isTrustedOwner(memberId: string | undefined): boolean {
+    if (this.#isTrustedOwnerPerson) return this.#isTrustedOwnerPerson(memberId);
+    return memberId !== undefined && this.#senderRole(memberId) === "owner";
   }
 
   #emitError(

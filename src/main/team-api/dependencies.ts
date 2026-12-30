@@ -78,6 +78,7 @@ import type { ClientBrowserHub } from "../client-browser-hub";
 import type { ClientComputerHub } from "../client-computer-hub";
 import type { ContextCompactionSizesControl } from "../context-compaction-sizes-preference-store";
 import type { CustomAgentChanges } from "../custom-agent-changes";
+import type { CustomLanSettingsControl } from "../custom-lan-settings-control";
 import type { PeerCustomProviderChanges } from "../custom-provider-changes";
 import type { DashboardPagesService } from "../dashboard-pages-service";
 import type { DashboardService } from "../dashboard-service";
@@ -653,6 +654,7 @@ export interface TeamApiAdmin {
   cacheExpiryCompaction?: CacheExpiryCompactionControl;
   backgroundCompaction?: BackgroundCompactionControl;
   appStudio?: AppStudioControl;
+  customLanSettings?: CustomLanSettingsControl;
   promptSuggestions?: PromptSuggestionsControl;
   voiceAudio?: Pick<VoiceAudioControl, "read" | "set">;
   mediaApprovalCredits?: MediaApprovalCreditsControl;

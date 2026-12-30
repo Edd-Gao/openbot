@@ -411,6 +411,9 @@ export const messages = {
     "Agenci Claude i Pi przygotowują kompaktowanie podczas pracy, więc długi czat na nie nie czeka. Każde przygotowane kompaktowanie to jedno dodatkowe wywołanie modelu.",
   "server.settings.backgroundCompactionLoadFailed":
     "Nie udało się wczytać ustawienia kompaktowania w tle tego serwera.",
+  "server.settings.directOnly": "Tylko połączenia bezpośrednie",
+  "server.settings.directOnlyDescription":
+    "Połącz ponownie ten komputer z tym serwerem bez TURN i TeamRelay. Jeśli połączenie bezpośrednie się nie powiedzie, serwer pozostanie offline.",
   "server.settings.email": "Poczta",
   "server.settings.emailDescription":
     "Pokaż stronę Poczta wszystkim członkom i sprawdzaj nowe wiadomości w skrzynkach. Po wyłączeniu konta zostają.",

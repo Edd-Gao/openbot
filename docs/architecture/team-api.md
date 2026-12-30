@@ -85,8 +85,16 @@ remote connection to the computer. With `private`, the host gives WebRTC no ICE 
 hidden page removes each local, remote, and SDP candidate that is not a `host` candidate on a private
 address (RFC 1918, 100.64.0.0/10, `fc00::/7`, or `.local`). A change to `private` closes the
 connected peers, so each one connects again without the relay. The Remote Desktop runtime reads its
-ICE servers from main for each stream and sends them to the viewer, so its media also has no relay.
-Its candidates are not filtered; a direct public IPv6 path stays possible.
+ICE servers from main for each stream. With no configured addresses, the private route gives the
+streamer no ICE servers and a direct public IPv6 path is possible.
+
+When a host configures preferred LAN addresses, the device connection and the remote desktop stream
+both give matching host candidates an initial two-second window. If that window expires, each
+connection follows the configured network route. Chat, files, browser live view and browser egress
+use the device connection. The remote desktop streamer binds its ICE sockets only to the listed
+local addresses in strict mode. It gives the viewer no ICE servers. The host refuses a remote
+desktop session while the configured policy requires a streamer version that is not installed.
+A list change closes the current paths so they use the new setting on reconnection.
 Mobile server labels in the drawer and connection settings describe the authenticated application
 connection, not membership or Signal presence. Each membership has its own transport and recovery controller while mobile is active.
 On a return to the app, the selected server connects first; the others become active when it is
@@ -558,11 +566,11 @@ the silent turns, the retry of a sign-in failure and `askedAt` of the attention 
 one side reads goes one way: the host does not send `TEAM_CLIENT_ONLY_CAPABILITIES`
 (`sync-only-reload-v1`, `gemini-live-voice-early-answers-v1`, `mcp-link-check-v1`, `skill-long-lists-v1`,
 `context-estimate-v1`, `email-send-refusals-v1`, `agent-task-continued-answer-v1`,
-`channel-page-tasks-v1`, `agent-thread-naming-v1`),
+`channel-page-tasks-v1`, `agent-thread-naming-v1`, `channel-stopped-work-v1`),
 and a client does not send `TEAM_HOST_ONLY_CAPABILITIES` (`outlook-mcp-v1`, `agent-auto-continue-v1`,
 `studio-apps-v1`, `email-order-v1`, `agent-compaction-size-v1`,
 `whatsapp-notice-language-v1`, `browser-sign-in-site-v1`,
-`attachment-ranges-v1`, `file-ranges-v1`). Only the web client sends
+`attachment-ranges-v1`, `file-ranges-v1`, `browser-view-frame-size`). Only the web client sends
 `sync-only-reload-v1`; each client sends the other client-only names.
 Put a released name in one of these sets only when no release in the support window reads it on the
 other side. A host ignores an unknown name in `absent` and refuses a malformed list with `protocol_error`. `/v1/compatibility` answers above the protocol
@@ -571,6 +579,11 @@ two lists, and a client expands it (`decodeTeamProtocolSupportExpanded`). The de
 web client speak 10. The mobile workspace speaks 10 too, for `server-safe-mode-v1`, and keeps 9 for
 a host of protocols 1-9. The mobile share extension stays on 9. The
 `agent-event-scope` message has no length limit and always sends the full list.
+
+The Custom tab uses the optional `custom-lan-settings-v1` capability in both directions on
+protocol 10. The host checks administrator access for all of its routes. A remote LAN change
+takes effect only after the client confirms the pending version. Small payment settings use
+a separate policy revision. The default policy is off and has no authorized agents.
 
 A message can have 50 files (`INPUT_LIMITS.messageAttachments`), but the released codecs refuse a
 message, and with it the full chat page, when `attachments` has more than 10. So `attachments` stays at

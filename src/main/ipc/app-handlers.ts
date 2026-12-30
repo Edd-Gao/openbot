@@ -31,6 +31,7 @@ import type { AppBehaviorService } from "../app-behavior-service";
 import type { AppearanceService } from "../appearance-service";
 import type { ApprovalAutomation } from "../approval-automation-store";
 import type { BusyMessageModePreferenceStore } from "../busy-message-mode-preference-store";
+import type { CustomLanSettingsControl } from "../custom-lan-settings-control";
 import type { ExternalLinkOpener, ExternalLinkPreferenceStore } from "../external-link-opener";
 import { feedbackFacts } from "../feedback";
 import { showOpenDialog } from "../file-dialog";
@@ -43,8 +44,6 @@ import { saveLocalStorageSoon } from "../local-storage-save";
 import type { LogoColorService } from "../logo-color-service";
 import { MAC_PERMISSION_URLS } from "../mac-permission-urls";
 import { exportDiagnostics, exportOpenBotData } from "../maintenance-service";
-import { isTailscaleConnected } from "../private-network-detection";
-import type { RemoteNetworkRoutePreferenceStore } from "../remote-network-route-preference-store";
 import type { RemoteSessionCache } from "../remote-session-cache";
 import type { RemoteSessionReusePreferenceStore } from "../remote-session-reuse-preference-store";
 import { analyzeSetupHistory, setupHistoryPrompts } from "../setup-history";
@@ -141,8 +140,7 @@ export interface AppIpcDependencies {
   agentDefaults: AgentDefaultsPreferenceStore;
   agentMemoryLimit: AgentMemoryLimitSetting;
   remoteSessionReuse: Pick<RemoteSessionReusePreferenceStore, "get" | "set">;
-  remoteNetworkRoute: RemoteNetworkRoutePreferenceStore;
-  applyRemoteNetworkRoute: () => Promise<void>;
+  customLanSettings: CustomLanSettingsControl;
   remoteSessionCache: Pick<RemoteSessionCache, "setEnabled">;
   externalLinkPreference: ExternalLinkPreferenceStore;
   externalLinks: ExternalLinkOpener;
@@ -180,8 +178,7 @@ export function appIpcHandlers({
   agentDefaults,
   agentMemoryLimit,
   remoteSessionReuse,
-  remoteNetworkRoute,
-  applyRemoteNetworkRoute,
+  customLanSettings,
   remoteSessionCache,
   externalLinkPreference,
   externalLinks,
@@ -291,19 +288,10 @@ export function appIpcHandlers({
             .pipe(Effect.tap(({ keepBetweenRuns }) => remoteSessionCache.setEnabled(keepBetweenRuns))),
         ),
       ),
-      getRemoteNetworkRoute: handler(() => ({
-        ...remoteNetworkRoute.get(),
-        tailscaleConnected: isTailscaleConnected(),
-      })),
-      setRemoteNetworkRoute: payloadHandler(parseRemoteNetworkRoutePreference, async (parsed) => {
-        const previous = remoteNetworkRoute.get();
-        const saved = await runCauseEffect(remoteNetworkRoute.set(parsed));
-        await applyRemoteNetworkRoute().catch(async (error: unknown) => {
-          await runCauseEffect(remoteNetworkRoute.set(previous));
-          throw error;
-        });
-        return { ...saved, tailscaleConnected: isTailscaleConnected() };
-      }),
+      getRemoteNetworkRoute: handler(() => customLanSettings.getPreferredLan()),
+      setRemoteNetworkRoute: payloadHandler(parseRemoteNetworkRoutePreference, (parsed) =>
+        runCauseEffect(customLanSettings.setRemoteNetworkRoute(parsed)),
+      ),
       getAppBehaviorPreference: handler(() => runCauseEffect(appBehavior.get())),
       setAppBehaviorPreference: payloadHandler(parseAppBehaviorPreferenceChange, (parsed) =>
         runCauseEffect(appBehavior.set(parsed)),

@@ -72,14 +72,18 @@ import {
   parseHostVoiceLanguageInput,
   parseHostVoiceModelChange,
   parseMediaApprovalCreditsUpdate,
+  parsePreferredLanHostUpdate,
   parseProviderModelVisibilityChange,
   parseProviderModelVisibilityProvider,
   parseSignalHomeChoice,
+  parseSmallPaymentPolicyUpdate,
+  type RemoteNetworkRouteState,
   type RetentionPolicy,
   type ServerAuditLog,
   type ServerAuditName,
   type SetNewAgentSkillInput,
   type SetVoiceAudioInput,
+  type SmallPaymentPolicyUpdate,
   UPDATE_RESTART_MODES,
   type UpdateHostIdentityInput,
   type UpdateRestartMode,
@@ -125,6 +129,12 @@ import {
   CONTEXT_COMPACTION_SIZES_CAPABILITY,
   CONTEXT_COMPACTION_SIZES_ROUTES,
 } from "@openbot/contracts/team-protocol/context-compaction-sizes-v1";
+import {
+  CUSTOM_LAN_SETTINGS_CAPABILITY,
+  CUSTOM_LAN_SETTINGS_ROUTES,
+  decodePreferredLanHostStateResponse,
+  decodeSmallPaymentPolicyResponse,
+} from "@openbot/contracts/team-protocol/custom-lan-settings-v1";
 import {
   GOOGLE_APPS_USAGE_CAPABILITY,
   GOOGLE_APPS_USAGE_ROUTES,
@@ -236,6 +246,7 @@ import type { BrowsingMemoryPreferenceStore } from "../browsing-memory-preferenc
 import type { CacheExpiryCompactionControl } from "../cache-expiry-compaction-preference-store";
 import type { ClaudeUserSetupControl } from "../claude-user-setup-preference-store";
 import type { ContextCompactionSizesControl } from "../context-compaction-sizes-preference-store";
+import type { CustomLanSettingsControl } from "../custom-lan-settings-control";
 import type { GoogleAppsUsageControl } from "../google-apps-allowance";
 import type { HostAgentLimitSetting } from "../host-agent-limit-preference-store";
 import type { HostService } from "../host-service";
@@ -251,6 +262,7 @@ import type { PromptSuggestionsControl } from "../prompt-suggestions-preference-
 import type { ProviderEnvironmentControl } from "../provider-environment-store";
 import type { RemoteChatContentPreferenceStore } from "../remote-chat-content-preference-store";
 import { acceptEmpty, decodeHostReleaseStatusFromHost } from "../remote-host-decoding";
+import { RemoteProtocolError, RemoteRequestError } from "../remote-server-errors";
 import type { RemoteServerManager } from "../remote-server-manager";
 import { predatesRemoteChatContent } from "../remote-server-summaries";
 import type { RetentionSetting } from "../retention-policy-store";
@@ -263,6 +275,7 @@ import {
 import { parseServerTimezone, type ServerTimezonePreferenceStore } from "../server-timezone-preference-store";
 import type { SkillLearningPreferenceStore } from "../skill-learning-preference-store";
 import type { SkillMarketplaceService } from "../skill-marketplace-service";
+import { TeamWebRtcRequestError } from "../team-webrtc-client-transport";
 import type { VoiceAudioControl } from "../voice-audio-preference-store";
 import {
   parseAgentMemoryLimitPreference,
@@ -305,6 +318,7 @@ interface HostAdminIpcDependencies {
   cacheExpiryCompaction: CacheExpiryCompactionControl;
   backgroundCompaction: BackgroundCompactionControl;
   appStudio: AppStudioControl;
+  customLanSettings: CustomLanSettingsControl;
   promptSuggestions: PromptSuggestionsControl;
   voiceAudio: Pick<VoiceAudioControl, "read" | "set">;
   mediaApprovalCredits: MediaApprovalCreditsControl;
@@ -322,6 +336,61 @@ interface HostAdminIpcDependencies {
 export const LOCAL_OWNER = { id: "local-owner", role: "owner" } as const;
 
 type HostUpdateBody = Record<string, never> | { restart: UpdateRestartMode } | HostUpdateSettingsChange;
+
+const EXPLICIT_REMOTE_DISCONNECT_CODES = new Set([
+  "ECONNRESET",
+  "ECONNABORTED",
+  "EPIPE",
+  "ENETDOWN",
+  "ENETUNREACH",
+  "EHOSTDOWN",
+  "EHOSTUNREACH",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "ERR_SOCKET_CLOSED",
+]);
+
+function hasExplicitDisconnectCause(error: unknown, depth = 0): boolean {
+  if (depth > 4 || typeof error !== "object" || error === null) return false;
+  const code = "code" in error && typeof error.code === "string" ? error.code : null;
+  if (code && EXPLICIT_REMOTE_DISCONNECT_CODES.has(code)) return true;
+  if ("cause" in error) return hasExplicitDisconnectCause(error.cause, depth + 1);
+  return false;
+}
+
+export function isExplicitRemoteDisconnectError(error: unknown): boolean {
+  if (error instanceof RemoteProtocolError) return false;
+  if (error instanceof RemoteRequestError) {
+    return error.code === "remote_disconnected" && (error.status === 503 || error.status === 0);
+  }
+  if (error instanceof TeamWebRtcRequestError) {
+    return error.code === "remote_disconnected" && error.status === 503;
+  }
+  return hasExplicitDisconnectCause(error);
+}
+
+export async function executeRemotePreferredLanUpdate(
+  input: { preferredLanAddresses: string[]; preferredLanOnly: boolean },
+  send: (
+    route: string,
+    body: { preferredLanAddresses?: string[]; preferredLanOnly?: boolean; version?: number },
+  ) => Promise<RemoteNetworkRouteState>,
+): Promise<RemoteNetworkRouteState> {
+  const staged = await send(CUSTOM_LAN_SETTINGS_ROUTES.preferredLanUpdate, {
+    preferredLanAddresses: input.preferredLanAddresses,
+    preferredLanOnly: input.preferredLanOnly,
+  });
+  const pendingVersion = staged.applyStatus?.state === "pending" ? staged.applyStatus.version : undefined;
+  if (pendingVersion === undefined) return staged;
+  try {
+    return await send(CUSTOM_LAN_SETTINGS_ROUTES.preferredLanApply, { version: pendingVersion });
+  } catch (error) {
+    if (!isExplicitRemoteDisconnectError(error)) {
+      throw error;
+    }
+    return staged;
+  }
+}
 
 export function hostAdminIpcHandlers({
   host,
@@ -347,6 +416,7 @@ export function hostAdminIpcHandlers({
   cacheExpiryCompaction,
   backgroundCompaction,
   appStudio,
+  customLanSettings,
   promptSuggestions,
   voiceAudio,
   mediaApprovalCredits,
@@ -529,6 +599,24 @@ export function hostAdminIpcHandlers({
     if (!remoteServers.supportsCapability(serverId, APP_STUDIO_SETTING_CAPABILITY))
       throw new Error(sourceText("error.team.appStudioUnsupported"));
     return runCauseEffect(remoteServers.request(serverId, route, decodeAppStudioSetting, { method: "POST", body }));
+  }
+  function remotePreferredLanSettings(
+    serverId: string,
+    route: string,
+    body: { preferredLanAddresses?: string[]; preferredLanOnly?: boolean; version?: number },
+  ) {
+    if (!remoteServers.supportsCapability(serverId, CUSTOM_LAN_SETTINGS_CAPABILITY))
+      throw new Error("Custom LAN settings are not supported on this server.");
+    return runCauseEffect(
+      remoteServers.request(serverId, route, decodePreferredLanHostStateResponse, { method: "POST", body }),
+    );
+  }
+  function remoteSmallPaymentPolicy(serverId: string, route: string, body: SmallPaymentPolicyUpdate) {
+    if (!remoteServers.supportsCapability(serverId, CUSTOM_LAN_SETTINGS_CAPABILITY))
+      throw new Error("Custom LAN settings are not supported on this server.");
+    return runCauseEffect(
+      remoteServers.request(serverId, route, decodeSmallPaymentPolicyResponse, { method: "POST", body }),
+    );
   }
   function remotePromptSuggestions(serverId: string, route: string, body: { enabled?: boolean }) {
     if (!remoteServers.supportsCapability(serverId, PROMPT_SUGGESTION_CAPABILITY))
@@ -943,6 +1031,24 @@ export function hostAdminIpcHandlers({
       setAppStudio: scopedHandler(booleanPayload("Invalid App Studio setting."), {
         local: (enabled) => runCauseEffect(appStudio.set(enabled)),
         remote: (enabled, serverId) => remoteAppStudio(serverId, APP_STUDIO_SETTING_ROUTES.update, { enabled }),
+      }),
+      getPreferredLanSettings: scopedQueryHandler({
+        local: () => customLanSettings.getPreferredLan(),
+        remote: (serverId) => remotePreferredLanSettings(serverId, CUSTOM_LAN_SETTINGS_ROUTES.preferredLanGet, {}),
+      }),
+      setPreferredLanSettings: scopedHandler(parsePreferredLanHostUpdate, {
+        local: (input) => runCauseEffect(customLanSettings.setPreferredLan(input)),
+        remote: (input, serverId) =>
+          executeRemotePreferredLanUpdate(input, (route, body) => remotePreferredLanSettings(serverId, route, body)),
+      }),
+      getSmallPaymentPolicy: scopedQueryHandler({
+        local: () => customLanSettings.getSmallPaymentPolicy(),
+        remote: (serverId) => remoteSmallPaymentPolicy(serverId, CUSTOM_LAN_SETTINGS_ROUTES.smallPaymentGet, {}),
+      }),
+      setSmallPaymentPolicy: scopedHandler(parseSmallPaymentPolicyUpdate, {
+        local: (patch) => runCauseEffect(customLanSettings.setSmallPaymentPolicy(patch)),
+        remote: (patch, serverId) =>
+          remoteSmallPaymentPolicy(serverId, CUSTOM_LAN_SETTINGS_ROUTES.smallPaymentUpdate, { ...patch }),
       }),
       getPromptSuggestions: scopedQueryHandler({
         local: () => promptSuggestions.get(),

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, statSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -116,6 +117,11 @@ import { toMcpGatewayFailed } from "../backend/agent/mcp-gateway";
 import { ProviderAccountStore } from "../backend/agent/provider-account-store";
 import { RESTART_STOPS_FILE } from "../backend/agent/restart-stops";
 import { routineRunAnswer } from "../backend/agent/routine-run-answer";
+import {
+  SMALL_PAYMENT_FX_CACHE_FILE,
+  SMALL_PAYMENT_POLICY_FILE,
+  SmallPaymentPolicyStore,
+} from "../backend/agent/small-payment-policy";
 import { toToolOperationFailed } from "../backend/agent/tool-operation";
 import { AgentApiKeys, apiKeyFailureLog } from "../backend/agent-api-keys";
 import { AgentDatabaseSupervisor } from "../backend/agent-data/agent-database-supervisor";
@@ -323,6 +329,7 @@ import type { ClientComputerClient } from "./client-computer-client";
 import { electronComputerDevice, encodeComputerUseImage } from "./client-computer-device";
 import { ClientComputerHub } from "./client-computer-hub";
 import { RemoteComputerUse } from "./client-computer-use";
+import { ClientDirectOnly } from "./client-direct-only";
 import type { CompanySignInBrowser } from "./company-sign-in-browser";
 import { createComputerIdle } from "./computer-idle";
 import { ComputerUseDisplayAwake, caffeinateDisplayHold } from "./computer-use-display-awake";
@@ -360,6 +367,7 @@ import {
 } from "./cua-driver-runtime";
 import { type CustomAgentChanges, createCustomAgentChanges, resolveCustomAgentCommand } from "./custom-agent-changes";
 import { CUSTOM_AGENTS_FILE, CustomAgentStore } from "./custom-agent-store";
+import { type CustomLanSettingsControl, createCustomLanSettingsControl } from "./custom-lan-settings-control";
 import { type CustomProviderChanges, createCustomProviderChanges } from "./custom-provider-changes";
 import { CustomProviderStore } from "./custom-provider-store";
 import { DASHBOARD_PAGE_PUBLISH_FOLDER, DashboardPagePublisher } from "./dashboard-page-publisher";
@@ -610,6 +618,7 @@ import { decodeVoid } from "./remote-host-decoding";
 import {
   createRemoteNetworkRoutePreferenceStore,
   type RemoteNetworkRoutePreferenceStore,
+  resolvePreferredLanAddresses,
 } from "./remote-network-route-preference-store";
 import { jitteredPollDelay } from "./remote-server-host-directory";
 import type { RemoteServerManager } from "./remote-server-manager";
@@ -1074,6 +1083,7 @@ export interface ApplicationServices extends RemoteSessionServices {
   cacheExpiryCompaction: CacheExpiryCompactionControl;
   backgroundCompaction: BackgroundCompactionControl;
   appStudio: AppStudioControl;
+  customLanSettings: CustomLanSettingsControl;
   promptSuggestions: PromptSuggestionsControl;
   voiceAudio: VoiceAudioControl;
   mediaApprovalCredits: MediaApprovalCreditsControl;
@@ -2150,7 +2160,13 @@ export async function createApplicationServices({
     return Effect.runPromise(gameSharing.stop());
   });
   const developmentUrl = process.env.ELECTRON_RENDERER_URL;
+  const trace = new TraceFile({ directory: join(app.getPath("userData"), "logs") });
+  teardown.push(TEARDOWN_ORDER.trace, "the trace file", () => Effect.runPromise(trace.close()));
+  const directOnly = new ClientDirectOnly(join(app.getPath("userData"), "openbot-client-direct-only-v1.json"));
+  await runCauseEffect(directOnly.load());
   const teamWebRtcBridge = new TeamWebRtcBridge({
+    directOnly: (peerId) => directOnly.enabled(peerId),
+    recordIceTrace: (span) => trace.record(span),
     developmentUrl: developmentUrl ?? null,
     iceTransportPolicy: developmentUrl && process.env.OPENBOT_DEV_ICE_TRANSPORT_POLICY === "relay" ? "relay" : "all",
     prepareWindow: () => ensureDefaultSessionConfigured(),
@@ -2420,6 +2436,10 @@ export async function createApplicationServices({
     join(app.getPath("userData"), BACKGROUND_COMPACTION_PREFERENCE_FILE),
   );
   const appStudio = createAppStudioPreferenceStore(join(app.getPath("userData"), APP_STUDIO_PREFERENCE_FILE));
+  const smallPaymentPolicy = new SmallPaymentPolicyStore({
+    policyPath: join(app.getPath("userData"), SMALL_PAYMENT_POLICY_FILE),
+    fxCachePath: join(app.getPath("userData"), SMALL_PAYMENT_FX_CACHE_FILE),
+  });
   const promptSuggestions = createPromptSuggestionsPreferenceStore(
     join(app.getPath("userData"), PROMPT_SUGGESTIONS_PREFERENCE_FILE),
   );
@@ -2507,6 +2527,7 @@ export async function createApplicationServices({
       cacheExpiryCompaction.load(),
       backgroundCompaction.load(),
       appStudio.load(),
+      smallPaymentPolicy.load(),
       promptSuggestions.load(),
       voiceAudioPreference.load(),
       mediaApprovalCredits.load(),
@@ -3480,6 +3501,7 @@ export async function createApplicationServices({
     crmAgentVisibleToMembers: (agentId) => host.agentVisibleToMembers(agentId),
     personCanAdminister: (personId) => host.personCanAdminister(personId),
     personRole: (personId) => host.personRole(personId),
+    isTrustedOwnerPerson: (personId) => host.isTrustedOwnerPerson(personId),
     mcpServerOwners: {
       added: (mcpServerId, personId) =>
         mcpSignInSharedWithOthers(service.listMcpServers(), mcpServerId, (id) => mcpServerOwners.addedBy(id, personId))
@@ -3523,6 +3545,7 @@ export async function createApplicationServices({
     skillLearner: () => localSkillLearner(skills),
     responseStyle: () => serverPersonality.responseStyle(),
     sharedInstructions: () => serverSharedInstructions.get(),
+    smallPaymentPolicy: () => smallPaymentPolicy.runtimeSnapshot(),
     timezone: () => serverTimezone.effective(),
     chosenTimezone: () => serverTimezone.get().timezone,
     followUpSources: {
@@ -3604,6 +3627,7 @@ export async function createApplicationServices({
   );
   serverPersonality.onChange(() => service.agentPromptChanged());
   serverSharedInstructions.onChange(() => service.agentPromptChanged());
+  smallPaymentPolicy.onChange(() => service.agentPromptChanged());
   hostTurnLimits.onChange(() => service.turnLimitsChanged());
   let skillRevision = skillLearning.get().mode === "automatic";
   skillLearning.onChange(({ mode }) => {
@@ -3619,6 +3643,13 @@ export async function createApplicationServices({
     service.backgroundCompactionChanged(enabled),
   );
   const appStudioSetting = appStudioControl(appStudio);
+  const customLanSettings = createCustomLanSettingsControl({
+    remoteNetworkRoute,
+    smallPaymentPolicy,
+    applyRemoteNetworkRoute: () => runCauseEffect(host.applyNetworkRoute()),
+    getIncomingConnections: () => host.getIncomingConnections(),
+  });
+  teardown.push(TEARDOWN_ORDER.service, "custom LAN settings control", () => customLanSettings.dispose());
   const promptSuggestionsSetting = promptSuggestionsControl(promptSuggestions);
   const voiceAudio = voiceAudioControl(
     voiceAudioPreference,
@@ -5226,6 +5257,7 @@ export async function createApplicationServices({
       cacheExpiryCompaction: cacheExpiryCompactionSetting,
       backgroundCompaction: backgroundCompactionSetting,
       appStudio: appStudioSetting,
+      customLanSettings,
       promptSuggestions: promptSuggestionsSetting,
       voiceAudio,
       mediaApprovalCredits: mediaApprovalCreditsSetting,
@@ -5315,6 +5347,8 @@ export async function createApplicationServices({
     teamWebRtcBridge,
     peerMemberChanged: browserEgress.peerMemberChanged,
     privateNetwork: () => remoteNetworkRoute.get().route === "private",
+    preferredLanAddresses: () => remoteNetworkRoute.get().preferredLanAddresses ?? [],
+    preferredLanOnly: () => remoteNetworkRoute.get().preferredLanOnly === true,
     registerRemoteHost: (input) => {
       const account = centralAuth.getState();
       if (account.status === "signed_in" && defaultServer?.shouldRegister(account.user.id, input.hostId))
@@ -5500,6 +5534,16 @@ export async function createApplicationServices({
       return display ? screen.dipToScreenPoint({ x: display.bounds.x, y: display.bounds.y }) : undefined;
     },
     writeRemoteDesktopClipboard: (text) => clipboard.writeText(text),
+    getRemoteDesktopLanPolicy: () => {
+      const { route, preferredLanAddresses = [], preferredLanOnly = false } = remoteNetworkRoute.get();
+      return preferredLanAddresses.length || preferredLanOnly
+        ? { addresses: preferredLanAddresses, only: preferredLanOnly, privateNetwork: route === "private" }
+        : null;
+    },
+    resolveRemoteDesktopLanPolicy: (policy) =>
+      resolvePreferredLanAddresses(policy.addresses).pipe(
+        Effect.map((addresses) => ({ ...policy, addresses: addresses.filter((address) => isIP(address) !== 0) })),
+      ),
     getRemoteDesktopIceServers: () =>
       Effect.try({
         try: () => {
@@ -5625,8 +5669,6 @@ export async function createApplicationServices({
         },
       )
     : undefined;
-  const trace = new TraceFile({ directory: join(app.getPath("userData"), "logs") });
-  teardown.push(TEARDOWN_ORDER.trace, "the trace file", () => Effect.runPromise(trace.close()));
   const serverResources = hostedServer !== null || serverModeEnvironment !== null;
   if (serverResources) {
     const mainStallStack = MainStallStackCapture.start({
@@ -5844,6 +5886,7 @@ export async function createApplicationServices({
             wake: (serverId) => hostedServers.wake(serverId),
             status: (serverId) => hostedServers.status(serverId),
           },
+          directOnly,
           webrtcTransport: new TeamWebRtcClientTransport({
             bridge: teamWebRtcBridge,
             listHosts: () => centralAuth.listRemoteHosts(),
@@ -6845,6 +6888,7 @@ export async function createApplicationServices({
     cacheExpiryCompaction: cacheExpiryCompactionSetting,
     backgroundCompaction: backgroundCompactionSetting,
     appStudio: appStudioSetting,
+    customLanSettings,
     promptSuggestions: promptSuggestionsSetting,
     voiceAudio,
     mediaApprovalCredits: mediaApprovalCreditsSetting,

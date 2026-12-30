@@ -820,3 +820,12 @@ export const AgentModels: Story = {
     </>
   ),
 };
+
+export const CustomLanSettings: Story = {
+  args: {
+    initialSection: "custom",
+    customLan: {
+      listAgents: async () => MANY_AGENTS,
+    },
+  },
+};

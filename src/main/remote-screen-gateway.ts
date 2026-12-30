@@ -38,6 +38,7 @@ import { RemoteWorkflowError, remoteCall, toRemoteWorkflowError } from "./remote
 import { remoteViewerPage, VIEWER_PAGE_POLICY } from "./remote-viewer-page";
 import { refuseViewerRequest } from "./remote-viewer-refusal";
 import {
+  type RemoteDesktopLanPolicy,
   RemoteRuntimeStartError,
   type RemoteRuntimeStartStage,
   SunshineApiError,
@@ -94,6 +95,8 @@ interface RemoteScreenGatewayOptions {
   wakeScreen?: (() => void) | undefined;
   holdDisplayAwake?: ((ended: () => void) => () => void) | undefined;
   getIceServers: () => Effect.Effect<IceServer[], RemoteWorkflowError>;
+  getLanPolicy?: () => RemoteDesktopLanPolicy | null;
+  resolveLanPolicy?: (policy: RemoteDesktopLanPolicy) => Effect.Effect<RemoteDesktopLanPolicy>;
   createRuntime?: RemoteScreenGatewayCreateRuntime;
   audit?: (event: RemoteScreenAuditEvent) => void;
   now?: () => number;
@@ -545,6 +548,11 @@ export class RemoteScreenGateway {
     input: RemoteScreenSessionRequest,
   ): Effect.fn.Return<RemoteDesktopSession, RemoteWorkflowError> {
     this.#pruneExpiredGrants();
+    if (input.memberId !== LOCAL_TEST_MEMBER_ID && this.#lanRuntimeMissing()) {
+      return yield* new RemoteWorkflowError({
+        cause: new RemoteScreenError(503, "host_unavailable", sourceText("error.remote.lanRuntimeMissing")),
+      });
+    }
     if (this.#sessions.size >= REMOTE_DESKTOP_MAX_SESSIONS) {
       return yield* new RemoteWorkflowError({
         cause: new RemoteScreenError(429, "session_capacity_reached", sourceText("error.remote.sessionCapacity")),
@@ -855,6 +863,11 @@ export class RemoteScreenGateway {
       socket.destroy();
       return;
     }
+    if (session.memberId !== LOCAL_TEST_MEMBER_ID && this.#lanRuntimeMissing()) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     this.#webSockets.handleUpgrade(request, socket, head, (client) => {
       if (session.clientSocket) {
         session.clientSocket.close(4409, "viewer replaced");
@@ -1097,6 +1110,10 @@ export class RemoteScreenGateway {
     return yield* Fiber.join(fiber);
   });
 
+  #lanRuntimeMissing(): boolean {
+    return Boolean(this.#options.getLanPolicy?.() && !this.#options.runtimePaths?.lanPolicySupported);
+  }
+
   readonly #startRuntime = Effect.fn("RemoteScreenGateway.startRuntime")(function* (
     this: RemoteScreenGateway,
   ): Effect.fn.Return<SunshineMoonlightRuntimeState, RemoteWorkflowError, ScreenDependencies> {
@@ -1124,6 +1141,18 @@ export class RemoteScreenGateway {
               return [];
             return yield* dependencies.iceServers();
           }).pipe(Effect.mapError(({ cause }) => new RemoteDesktopOperationError({ cause }))),
+        getLanPolicy: () => {
+          if (this.#sessions.size && [...this.#sessions.keys()].every((id) => this.#localTestServers.has(id)))
+            return Effect.succeed(null);
+          const policy = this.#options.getLanPolicy?.();
+          if (!policy) return Effect.succeed(null);
+          if (this.#lanRuntimeMissing()) {
+            return Effect.fail(
+              new RemoteDesktopOperationError({ cause: new Error(sourceText("error.remote.lanRuntimeMissing")) }),
+            );
+          }
+          return this.#options.resolveLanPolicy?.(policy) ?? Effect.succeed(policy);
+        },
         ...(onDiagnostic === undefined ? {} : { onDiagnostic }),
         onExit: () => {
           if (this.#runtime === runtime) Effect.runFork(this.#provide(this.#runtimeExited()));
